@@ -166,6 +166,7 @@ jobs:
   camera_hint: "This looks like a camera recording of a speaker rather than screen-recorded slides, so almost everything was treated as camera movement. Slide detection works on recordings of the slides themselves (with or without a small webcam pane)."
   excluded: "{count} excluded"
   build_steps_hidden: "{count} build steps hidden"
+  cropped: "Cropped to slide"
   rerun_button: "Run again"
   # {title} is the video's title. Empty this to run again without asking.
   rerun_confirm: "Process “{title}” again? Its slides, exclusions and exported links are replaced. YouTube videos are downloaded again."
@@ -253,9 +254,48 @@ combine:
 
 review:
   count: "{included} of {total} slides included"
-  hint: "Click a slide to leave it out of the deck; click again to bring it back. Slides marked “Build step” are earlier stages of the slide after them (bullets still appearing), so they start out left out."
+  hint: "Click a slide to select it (✓), Shift-click to select a range, Ctrl-click (⌘-click on a Mac) to add or remove one. Then leave the selection out of the deck, bring it back (or press X), or keep only the selection. Faded slides are left out. Changes save straight away. Double-click a slide to view it. Slides marked “Build step” are earlier stages of the slide after them (bullets still appearing), so they start out left out."
+  grid_label: "Slides"
+  # {count} slides selected.
+  selected: "{count} selected"
+  selected_none: "Nothing selected"
+  exclude_selected: "Leave out"
+  include_selected: "Include"
+  keep_only: "Keep only selected"
+  # {count} slides changed and saved.
+  saved_out: "Saved: {count} slide(s) left out of the deck."
+  saved_in: "Saved: {count} slide(s) brought back into the deck."
+  already_in: "Nothing to change: the selected slides are already in the deck."
+  already_out: "Nothing to change: the selected slides are already left out."
+  # {count} slides selected.
+  saved_only: "Saved: the deck is now the {count} selected slide(s)."
+  saved_crop: "Saved: every slide is cropped."
+  saved_uncrop: "Saved: slides are full frames again."
+  # {error} is the server's message.
+  save_failed: "Not saved: {error}"
+  select_all: "Select all"
+  select_none: "Clear selection"
+  crop_label: "Crop:"
+  crop_full: "Full frames"
+  crop_on: "Cropped to the slide area"
+  crop_draft: "Preview — not applied yet"
+  crop_draw: "Draw…"
+  crop_adjust: "Adjust…"
+  crop_detect: "Detect"
+  crop_detecting: "Detecting…"
+  crop_remove: "Remove crop"
+  crop_apply: "Apply to all slides"
+  crop_applying: "Cropping…"
+  crop_cancel: "Cancel"
+  crop_preview: "Preview on all slides"
+  crop_whole: "Whole frame"
+  crop_hint: "Drag to draw the slide area; drag inside it to move it, or its edges and corners to resize. The same rectangle applies to every slide — step through them to check it fits."
+  # {reason} explains why no slide area was found.
+  crop_not_found: "No slide area found: {reason}."
+  # {width} x {height} pixels of the cropped slide.
+  crop_size: "{width} × {height} px"
   caption: "#{n} · {time}"
-  toggle_label: "Include or exclude slide {n}"
+  toggle_label: "Select slide {n}"
   excluded_badge: "Excluded"
   build_badge: "Build step"
   view_button: "View"
@@ -308,6 +348,7 @@ settings:
     noise: "Talking-head suppression"
     duplicates: "Duplicate filtering"
     builds: "Incremental builds"
+    crop: "Crop to slide"
     output: "Output"
   # {cpu} is the processor's name; {cores} logical cores, {physical} physical ones.
   machine: "This computer: {cpu} — {cores} cores"
@@ -452,6 +493,18 @@ settings:
     build_max_loss_ratio:
       label: "Maximum lost (share of added)"
       help: "…or this fraction of what it adds, if that is more."
+    crop_change_thresh:
+      label: "Slide-content change"
+      help: "Brightness a pixel must vary by across the captures to count as slide content; the background around the slide never varies."
+    crop_snap_frac:
+      label: "Border reach"
+      help: "How far (share of the frame) the crop may reach past the slide's page colour to find its border, e.g. across a header bar."
+    crop_min_keep:
+      label: "Webcam cut-away limit"
+      help: "A webcam on top of the slide is cut away by trimming one side, but only while this share of the slide's content survives."
+    crop_min_area:
+      label: "Smallest slide area"
+      help: "A slide area smaller than this share of the frame counts as a failed detection, and the slides are left uncropped."
     slide_width_in:
       label: "Deck slide width (in)"
       help: "PowerPoint slide width; the height follows the video's shape."

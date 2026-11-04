@@ -121,13 +121,18 @@ FIELDS: tuple[Field, ...] = (
     _t("build_min_added_cells", "builds", "BUILD_MIN_ADDED_CELLS", "int", 1, 1000, 1),
     _t("build_max_loss_cells", "builds", "BUILD_MAX_LOSS_CELLS", "int", 0, 1000, 1),
     _t("build_max_loss_ratio", "builds", "BUILD_MAX_LOSS_RATIO", "float", 0, 1, 0.01),
+    # -- detection: slide crop (Review -> Crop -> Detect) --
+    _t("crop_change_thresh", "crop", "CROP_CHANGE_THRESH", "float", 1, 255, 1),
+    _t("crop_snap_frac", "crop", "CROP_SNAP_FRAC", "float", 0, 0.5, 0.01),
+    _t("crop_min_keep", "crop", "CROP_MIN_KEEP", "float", 0, 1, 0.05),
+    _t("crop_min_area", "crop", "CROP_MIN_AREA", "float", 0, 1, 0.01),
     # -- output --
     _t("slide_width_in", "output", "SLIDE_WIDTH_IN", "float", 4, 30, 0.1),
     _t("thumb_width", "output", "THUMB_WIDTH", "int", 80, 800, 10),
     _t("jpeg_quality", "output", "JPEG_QUALITY", "int", 1, 31, 1),
 )
 BY_KEY = {field.key: field for field in FIELDS}
-GROUPS = ("processing", "google", "scan", "capture", "noise", "duplicates", "builds", "output")
+GROUPS = ("processing", "google", "scan", "capture", "noise", "duplicates", "builds", "crop", "output")
 
 # The shipped tunables, captured before anything is overridden. Every apply
 # starts from these, so removing an override really restores the default.

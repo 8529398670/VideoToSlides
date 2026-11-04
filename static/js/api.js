@@ -116,6 +116,12 @@ const Api = {
   deleteBatch( batch , deleteGoogle ) {
     return this.post( "/api/batches/delete" , { batch: batch , delete_google: Boolean( deleteGoogle ) } );
   },
+  setSlidesExcluded( jobId , numbers , excluded ) {
+    return this.post( "/api/jobs/" + jobId + "/slides/exclude" , { slides: numbers , excluded: excluded } );
+  },
+  // box: [x0, y0, x1, y1] as fractions of the frame, or null for full frames.
+  setCrop( jobId , box )       { return this.post( "/api/jobs/" + jobId + "/crop" , { box: box } ); },
+  detectCrop( jobId )          { return this.post( "/api/jobs/" + jobId + "/crop/detect" ); },
   setExcluded( jobId , n , excluded ) {
     return this.post( "/api/jobs/" + jobId + "/slides/" + n + "/exclude" , { excluded: excluded } );
   },
@@ -138,6 +144,8 @@ const Api = {
   // ?r= changes when a job is re-run, so the long image cache is never stale.
   thumbUrl( job , n )          { return "/api/jobs/" + job.id + "/thumbs/" + n + "?r=" + job.run; },
   slideUrl( job , n )          { return "/api/jobs/" + job.id + "/slides/" + n + "?r=" + job.run; },
+  // The uncropped capture -- the same picture as the thumbnail, full size.
+  frameUrl( job , n )          { return "/api/jobs/" + job.id + "/frames/" + n + "?r=" + job.run; },
   pptxUrl( job )               { return "/api/jobs/" + job.id + "/download/pptx"; },
   pdfUrl( job )                { return "/api/jobs/" + job.id + "/download/pdf"; },
   imagesUrl( job )             { return "/api/jobs/" + job.id + "/download/images"; },

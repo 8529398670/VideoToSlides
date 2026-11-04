@@ -107,6 +107,12 @@ def process(cfg: config.Config, store: db.Store, job: jobs.Job) -> None:
         source, directory, scan_workers, extract_workers, report,
         log=lambda message: log(job.id, message),
     )
+    # A crop set in Review survives running the video again.
+    crop = None
+    if job.crop and result.slides:
+        full_size = (result.width, result.height)
+        result.width, result.height = runner.recrop(directory, [s.file for s in result.slides], tuple(job.crop["box"]))
+        crop = runner.crop_record(tuple(job.crop["box"]), *full_size)
     finished = jobs.finish_job(
         store, job.id, result.width, result.height, result.duration_sec, result.counts,
         [
@@ -114,6 +120,7 @@ def process(cfg: config.Config, store: db.Store, job: jobs.Job) -> None:
              "energy": s.energy, "build_step": s.build_step}
             for s in result.slides
         ],
+        crop=crop,
     )
     if not finished:
         log(job.id, "cancelled before it finished; result discarded")

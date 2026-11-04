@@ -6,6 +6,7 @@ names below, and the job model uses the same names as job statuses.
 from __future__ import annotations
 
 import shutil
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -13,7 +14,7 @@ from typing import Callable
 import numpy as np
 from PIL import Image
 
-from app.pipeline import builds, dedupe, detect, extract, probe, scan
+from app.pipeline import builds, crop, dedupe, detect, extract, probe, scan
 from app.pipeline import tunables as T
 
 STAGE_SCANNING = "scanning"
@@ -21,6 +22,12 @@ STAGE_EXTRACTING = "extracting"
 STAGE_FILTERING = "filtering"
 
 SLIDES_DIR = "slides"
+# While a job is cropped to its slide area (Review -> Crop), the uncropped
+# captures, so the crop can be changed or undone without the video. slides/
+# then holds the cropped copies. Thumbnails are always uncropped: the review
+# grid shows the crop -- or a crop being drawn -- on top of them.
+SLIDES_FULL_DIR = "slides_full"
+CROP_WORKERS = 4
 THUMBS_DIR = "thumbs"
 WORK_DIR = "work"
 # The scan's motion map, kept so build detection can be re-run on a finished
@@ -59,7 +66,7 @@ def slide_name(n: int) -> str:
 
 
 def reset_output(out_dir: Path) -> None:
-    for name in (SLIDES_DIR, THUMBS_DIR, WORK_DIR):
+    for name in (SLIDES_DIR, SLIDES_FULL_DIR, THUMBS_DIR, WORK_DIR):
         shutil.rmtree(out_dir / name, ignore_errors=True)
     (out_dir / MOTION_FILE).unlink(missing_ok=True)
 
@@ -74,6 +81,36 @@ def load_motion(out_dir: Path) -> np.ndarray | None:
         return None
     with Image.open(path) as image:
         return np.asarray(image.convert("L"), dtype=np.float32) / 255.0
+
+
+def frames_dir(out_dir: Path) -> Path:
+    """Where the uncropped captures are: the ones in full-frame coordinates,
+    which the motion map lines up with."""
+    full = out_dir / SLIDES_FULL_DIR
+    return full if full.is_dir() else out_dir / SLIDES_DIR
+
+
+def crop_record(box: crop.Box, full_width: int, full_height: int) -> dict:
+    return {"box": [round(float(value), 4) for value in box], "full_width": full_width, "full_height": full_height}
+
+
+def recrop(out_dir: Path, names: list[str], box: crop.Box | None) -> tuple[int, int]:
+    """Cut slides/ to `box`, or put the full frames back when it is None.
+    The first crop moves the captures to slides_full/; removing the crop
+    moves them back. Returns the size the slides now have."""
+    full_dir, slides_dir = out_dir / SLIDES_FULL_DIR, out_dir / SLIDES_DIR
+    if box is None:
+        if full_dir.is_dir():
+            shutil.rmtree(slides_dir, ignore_errors=True)
+            full_dir.rename(slides_dir)
+        with Image.open(slides_dir / names[0]) as first:
+            return first.size
+    if not full_dir.is_dir():
+        slides_dir.rename(full_dir)
+    slides_dir.mkdir(parents=True, exist_ok=True)
+    with ThreadPoolExecutor(max_workers=CROP_WORKERS) as pool:
+        sizes = list(pool.map(lambda name: crop.crop_image(full_dir / name, slides_dir / name, box), names))
+    return sizes[0]
 
 
 def mark_build_steps(slides: list[Slide], slides_dir: Path, motion: np.ndarray | None,

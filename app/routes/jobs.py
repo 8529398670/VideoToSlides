@@ -12,8 +12,9 @@ from starlette.responses import JSONResponse, Response
 
 from app.core.security import actor_from, check_csrf
 from app.google import oauth
-from app.jobs import exports, files
+from app.jobs import crops, exports, files
 from app.models import combined, jobs
+from app.pipeline import crop
 from app.routes.helpers import (
     bad_request,
     error,
@@ -183,3 +184,61 @@ async def set_slide_excluded(request: Request) -> Response:
     if updated is None:
         return not_found("no such slide")
     return JSONResponse({"ok": True, "included_count": len(updated.included_slides)})
+
+
+async def set_slides_excluded(request: Request) -> Response:
+    """Several slides at once: {slides: [n, ...], excluded: bool}."""
+    body = await read_json(request)
+    if body is None:
+        return bad_request("malformed request body")
+    if not check_csrf(request, body.get("csrf_token")):
+        return forbidden("invalid csrf token")
+    excluded, numbers = body.get("excluded"), body.get("slides")
+    if not isinstance(excluded, bool):
+        return bad_request("excluded must be true or false")
+    if not isinstance(numbers, list) or not all(isinstance(n, int) and not isinstance(n, bool) for n in numbers):
+        return bad_request("slides must be a list of slide numbers")
+    job = await owned_job(request)
+    if job is None:
+        return not_found("no such job")
+    updated = await run(jobs.set_slides_excluded, get_store(request), job.id, numbers, excluded)
+    if updated is None:
+        return not_found("no such slide")
+    return JSONResponse({"ok": True, "included_count": len(updated.included_slides)})
+
+
+async def detect_crop(request: Request) -> Response:
+    """Where the slide area is -- a suggestion for Review to show, not applied."""
+    body = await read_json(request)
+    if body is None:
+        return bad_request("malformed request body")
+    if not check_csrf(request, body.get("csrf_token")):
+        return forbidden("invalid csrf token")
+    job = await owned_job(request)
+    if job is None or job.status != jobs.STATUS_READY or not job.slides:
+        return not_found("no such finished job")
+    found = await run(crops.detect, get_config(request), job)
+    return JSONResponse({"box": list(found.box) if found.box else None, "reason": found.reason})
+
+
+async def set_crop(request: Request) -> Response:
+    """{box: [x0, y0, x1, y1] | null}: cut every slide to the box, as
+    fractions of the frame, or go back to full frames."""
+    body = await read_json(request)
+    if body is None:
+        return bad_request("malformed request body")
+    if not check_csrf(request, body.get("csrf_token")):
+        return forbidden("invalid csrf token")
+    raw = body.get("box")
+    try:
+        box = None if raw is None else crop.parse_box(raw)
+    except ValueError as failure:
+        return bad_request(str(failure))
+    job = await owned_job(request)
+    if job is None:
+        return not_found("no such job")
+    try:
+        updated = await run(crops.apply, get_config(request), get_store(request), job.id, box)
+    except crops.CropError as failure:
+        return error(409, str(failure))
+    return JSONResponse(updated.to_public(with_slides=True))

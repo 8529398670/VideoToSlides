@@ -68,6 +68,21 @@ const Dom = {
     }
   },
 
+  // Show only `box` ([x0, y0, x1, y1], fractions) of a whole-frame picture:
+  // `frame` takes the box's shape and `image`, absolutely positioned inside
+  // it, is sized up and shifted so just the box shows. No box: the whole
+  // frame. `aspect` is the whole frame's width / height.
+  cropTo( frame , image , box , aspect ) {
+    const b = box || [ 0 , 0 , 1 , 1 ];
+    const width = b[ 2 ] - b[ 0 ];
+    const height = b[ 3 ] - b[ 1 ];
+    frame.style.aspectRatio = String( aspect * width / height );
+    image.style.width = ( 100 / width ) + "%";
+    image.style.height = ( 100 / height ) + "%";
+    image.style.left = ( -100 * b[ 0 ] / width ) + "%";
+    image.style.top = ( -100 * b[ 1 ] / height ) + "%";
+  },
+
   // Briefly reveal a confirmation ("Saved.", "Copied.") without leaving it on
   // screen forever.
   flash( element , milliseconds ) {

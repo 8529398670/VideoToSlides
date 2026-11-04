@@ -432,14 +432,18 @@ const Jobs = {
     }
     actions.push( this.button( "jobs.delete_button" , function () { Jobs.confirmDelete( job ); } ) );
 
-    const preview = job.status === "ready" && job.slide_count > 0
-      ? Dom.el( "button" , {
+    let preview = Dom.el( "div" , { class: "job-thumb job-thumb-empty" } );
+    if ( job.status === "ready" && job.slide_count > 0 ) {
+      const image = Dom.el( "img" , { attrs: { src: Api.thumbUrl( job , 1 ) , alt: "" , loading: "lazy" } } );
+      preview = Dom.el( "button" , {
         class: "job-thumb",
         attrs: { type: "button" , "aria-label": I18n.get( "jobs.review_button" ) },
         on: { click: function () { Review.open( job.id ); } },
-        children: [ Dom.el( "img" , { attrs: { src: Api.thumbUrl( job , 1 ) , alt: "" , loading: "lazy" } } ) ],
-      } )
-      : Dom.el( "div" , { class: "job-thumb job-thumb-empty" } );
+        children: [ image ],
+      } );
+      // Thumbnails are whole frames; a cropped job shows its slide area.
+      if ( job.crop ) Dom.cropTo( preview , image , job.crop , job.frame_width / job.frame_height );
+    }
 
     const body = [
       Dom.el( "div" , { class: "job-title" , text: job.title } ),

@@ -21,7 +21,7 @@ from datetime import datetime
 from pathlib import Path
 
 from app.core import bootstrap, config, db, settings
-from app.jobs import files
+from app.jobs import crops, files
 from app.pipeline import runner
 from app.models import api_keys, credentials, jobs, login_tokens, users
 from app.models import settings as settings_model
@@ -42,6 +42,8 @@ Usage:
   requeue-job     --job-id 12           run a job again (finished, failed or cancelled)
   detect-builds   --job-id 12           re-mark incremental build steps on a finished
                                         job, after tuning app/pipeline/tunables.py
+  crop-job        --job-id 12 [--off]   cut a finished job's slides to the detected
+                                        slide area (--off: back to full frames)
   link-playlist   --url URL [--user-id 3]
                                         record a playlist's link and order on videos
                                         added before decks carried them
@@ -113,6 +115,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = commands.add_parser("detect-builds", help="re-mark incremental build steps on a finished job")
     p.add_argument("--job-id", type=int, required=True)
 
+    p = commands.add_parser("crop-job", help="re-cut a finished job's slides to the slide area (or undo it)")
+    p.add_argument("--job-id", type=int, required=True)
+    p.add_argument("--off", action="store_true", help="restore the full, uncropped frames")
+
     p = commands.add_parser("link-playlist", help="record a playlist's link and order on existing videos")
     p.add_argument("--url", required=True, help="the playlist (or channel tab) URL")
     p.add_argument("--user-id", type=int, default=None, help="only this user's jobs (default: everyone's)")
@@ -151,6 +157,7 @@ def run(arguments: list[str]) -> None:
         "list-jobs": command_list_jobs,
         "requeue-job": command_requeue_job,
         "detect-builds": command_detect_builds,
+        "crop-job": command_crop_job,
         "link-playlist": command_link_playlist,
     }
     try:
@@ -333,12 +340,34 @@ def command_detect_builds(store: db.Store, cfg: config.Config, args: argparse.Na
                      energy=s.get("energy", 0.0))
         for s in job.slides
     ]
-    runner.mark_build_steps(slides, directory / runner.SLIDES_DIR, motion, log=print)
+    runner.mark_build_steps(slides, runner.frames_dir(directory), motion, log=print)
     updated = jobs.set_build_steps(store, job.id, [s.build_step for s in slides], [s.start_sec for s in slides])
     if updated is None:
         raise ManageError(f"job {job.id} changed while this ran -- try again")
     kept = [s.n for s in slides if not s.build_step]
     print(f"job {job.id}: {len(slides) - len(kept)} build step(s); deck slides: {kept}")
+
+
+def command_crop_job(store: db.Store, cfg: config.Config, args: argparse.Namespace) -> None:
+    """Cut a finished job's slides to the detected slide area -- what Review's
+    Crop -> Detect -> Apply does -- after tuning the CROP_* tunables, or undo
+    a crop with --off."""
+    job = jobs.get_job(store, args.job_id)
+    if job is None or job.status != jobs.STATUS_READY or not job.slides:
+        raise ManageError(f"job {args.job_id} does not exist or is not finished")
+    settings.apply_tunables(settings_model.get_overrides(store))
+    box = None
+    if not args.off:
+        found = crops.detect(cfg, job)
+        print(f"job {job.id}: {found.reason}")
+        if found.box is None:
+            return
+        box = found.box
+    try:
+        updated = crops.apply(cfg, store, job.id, box)
+    except crops.CropError as failure:
+        raise ManageError(f"job {job.id}: {failure}") from None
+    print(f"job {job.id}: slides are {updated.width}x{updated.height}" + ("" if box else " (full frames)"))
 
 
 def command_link_playlist(store: db.Store, cfg: config.Config, args: argparse.Namespace) -> None:

@@ -380,7 +380,9 @@
     </form>
   </dialog>
 
-  <!-- Review: every extracted slide; click one to leave it out of the deck. -->
+  <!-- Review: every extracted slide. Pick slides (click, Shift-click for a
+       range, Ctrl/Cmd-click for one more) to leave them out of the deck, and
+       crop every slide to one rectangle. See review.js. -->
   <dialog id="review-dialog" class="dialog dialog-wide">
     <div class="review-head">
       <div>
@@ -392,8 +394,60 @@
         <button type="button" id="review-close" class="secondary" data-i18n="review.close_button"></button>
       </div>
     </div>
+    <div class="review-tools">
+      <div class="review-toolbar" id="review-crop-bar">
+        <span class="review-tool-label" data-i18n="review.crop_label"></span>
+        <span id="review-crop-status" class="muted small-text"></span>
+        <span class="button-row">
+          <button type="button" id="review-crop-draw" class="secondary small" data-i18n="review.crop_draw"></button>
+          <button type="button" id="review-crop-detect" class="secondary small" data-i18n="review.crop_detect"></button>
+          <button type="button" id="review-crop-remove" class="secondary small" data-i18n="review.crop_remove"></button>
+          <button type="button" id="review-crop-apply" class="small" data-i18n="review.crop_apply" hidden></button>
+          <button type="button" id="review-crop-cancel" class="secondary small" data-i18n="review.crop_cancel" hidden></button>
+        </span>
+      </div>
+      <div class="review-toolbar" id="review-select-bar">
+        <span id="review-selected" class="small-text"></span>
+        <span class="button-row">
+          <button type="button" id="review-exclude" class="secondary small" data-i18n="review.exclude_selected"></button>
+          <button type="button" id="review-include" class="secondary small" data-i18n="review.include_selected"></button>
+          <button type="button" id="review-keep-only" class="secondary small" data-i18n="review.keep_only"></button>
+          <button type="button" id="review-select-all" class="secondary small" data-i18n="review.select_all"></button>
+          <button type="button" id="review-select-none" class="secondary small" data-i18n="review.select_none"></button>
+        </span>
+      </div>
+      <p id="review-feedback" class="review-feedback small-text" role="status" hidden></p>
+    </div>
     <p class="muted small-text" data-i18n="review.hint"></p>
-    <div id="review-grid" class="slide-grid"></div>
+    <div id="review-grid" class="slide-grid" role="group" data-i18n-attr="aria-label:review.grid_label"></div>
+  </dialog>
+
+  <!-- Drawing the crop: one rectangle on the full frame, kept while stepping
+       through the slides to check it fits them all. -->
+  <dialog id="crop-editor" class="lightbox crop-editor">
+    <div id="crop-stage" class="crop-stage">
+      <img id="crop-image" alt="" draggable="false" />
+      <div id="crop-rect" class="crop-rect" hidden>
+        <span class="crop-handle" data-handle="nw"></span>
+        <span class="crop-handle" data-handle="n"></span>
+        <span class="crop-handle" data-handle="ne"></span>
+        <span class="crop-handle" data-handle="e"></span>
+        <span class="crop-handle" data-handle="se"></span>
+        <span class="crop-handle" data-handle="s"></span>
+        <span class="crop-handle" data-handle="sw"></span>
+        <span class="crop-handle" data-handle="w"></span>
+      </div>
+    </div>
+    <div class="lightbox-bar">
+      <button type="button" id="crop-prev" class="small" data-i18n="review.prev_button"></button>
+      <span id="crop-caption"></span>
+      <button type="button" id="crop-next" class="small" data-i18n="review.next_button"></button>
+      <span id="crop-size" class="crop-size"></span>
+      <button type="button" id="crop-reset" class="small" data-i18n="review.crop_whole"></button>
+      <button type="button" id="crop-done" class="small crop-done" data-i18n="review.crop_preview"></button>
+      <button type="button" id="crop-close" class="small" data-i18n="review.crop_cancel"></button>
+    </div>
+    <p class="crop-hint small-text" data-i18n="review.crop_hint"></p>
   </dialog>
 
   <dialog id="lightbox" class="lightbox">

@@ -146,6 +146,39 @@ BUILD_MAX_LOSS_RATIO = 0.10  # existing content, or this fraction of what it add
                              # lose 0-1; real slide changes lose 114-276, always
                              # more than they add.
 
+# --- Slide crop ----------------------------------------------------------------
+# Review -> Crop -> Detect: find the one rectangle the slides occupy and cut
+# every capture down to it, dropping the webcam pane and the background
+# around the slide. See crop.py. (A rectangle can also be drawn by hand.)
+CROP_WIDTH = 640             # captures are compared at this width.
+CROP_MAX_FRAMES = 60         # at most this many captures (evenly spaced) are used.
+CROP_CHANGE_THRESH = 40      # a pixel is slide content when its luma varies by more
+                             # than this across the captures. The background never
+                             # varies; compression noise stays far below.
+CROP_MIN_CONTENT = 0.005     # fewer changing pixels than this fraction: the slides
+                             # are too alike to locate (no crop).
+CROP_TRIM = 0.005            # fraction of the changing pixels ignored at each end
+                             # when boxing them (a cursor wandering off the slide).
+CROP_SNAP_FRAC = 0.1         # past the first border found, look this much further
+                             # (fraction of the frame) for an outer one -- the top
+                             # of a static header bar, not its bottom.
+CROP_EDGE_THRESH = 10        # a luma step bigger than this between neighbouring
+CROP_EDGE_SPAN = 0.8         # lines, along at least this fraction of the box's
+                             # side, is the slide's border...
+CROP_EDGE_CLEAR = 0.01       # ...when the line beyond it holds less than this
+                             # fraction of slide content (a border never has
+                             # changing content outside it; a rule inside can).
+CROP_CAM_BLOCK = 0.1         # the border search stops at a line this much webcam.
+CROP_MIN_KEEP = 0.6          # a webcam on the slide is cut away by shrinking one
+                             # side, but only while this fraction of the slide's
+                             # content survives; otherwise it stays in the crop.
+CROP_KEEP_SLACK = 0.98       # sides keeping this share of the best one's content
+                             # count as equal, and the one losing least area wins.
+CROP_MIN_AREA = 0.15         # a box smaller than this fraction of the frame is a
+                             # failed detection (no crop)...
+CROP_MAX_AREA = 0.97         # ...and one larger is not worth cropping.
+CROP_JPEG_QUALITY = 95       # quality of the re-encoded cropped slides.
+
 # --- Output ------------------------------------------------------------------
 SLIDE_WIDTH_IN = 13.333      # 16:9 PowerPoint width; height follows video aspect.
 THUMB_WIDTH = 320            # review-grid thumbnail width in pixels.

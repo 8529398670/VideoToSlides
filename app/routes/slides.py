@@ -12,6 +12,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, Response
 
 from app.jobs import files
+from app.pipeline import runner
 from app.models.jobs import Job
 from app.routes.helpers import get_config, not_found, owned_job
 
@@ -45,3 +46,8 @@ async def slide_image(request: Request) -> Response:
 
 async def thumb_image(request: Request) -> Response:
     return await _serve(request, files.thumbs_dir)
+
+
+async def frame_image(request: Request) -> Response:
+    """The uncropped capture, for drawing a crop on in Review."""
+    return await _serve(request, lambda cfg, job_id: runner.frames_dir(files.job_dir(cfg, job_id)))

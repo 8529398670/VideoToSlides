@@ -106,6 +106,11 @@ class Job:
     # offer to trash it.
     gslides: dict[str, str] | None = None
     finished_at: datetime | None = None
+    # The slide area the slides are cut to (Review -> Crop), leaving out a
+    # webcam and the background: {"box": [x0, y0, x1, y1] as fractions of
+    # the frame, "full_width", "full_height"}, or None for full frames.
+    # width/height are the cropped size. Kept when the job runs again.
+    crop: dict[str, Any] | None = None
 
     @property
     def active(self) -> bool:
@@ -157,6 +162,9 @@ class Job:
         values = dict(record)
         for key in ("created_at", "updated_at", "finished_at"):
             values[key] = from_iso(values.get(key))
+        # Briefly, jobs were added with an "auto_crop" choice; cropping is
+        # now done in Review.
+        values.pop("auto_crop", None)
         return cls(**values)
 
     def to_public(self, with_slides: bool = False) -> dict[str, Any]:
@@ -183,6 +191,10 @@ class Job:
             "downloaded": self.downloaded,
             "exports": self.exports,
             "gslides_url": self.gslides_url,
+            "crop": self.crop["box"] if self.crop else None,
+            # The uncropped frame, which thumbnails always show.
+            "frame_width": self.crop["full_width"] if self.crop else self.width,
+            "frame_height": self.crop["full_height"] if self.crop else self.height,
             "created_at": to_iso(self.created_at),
             "finished_at": to_iso(self.finished_at),
         }
@@ -401,7 +413,7 @@ def set_playlist(store: Store, job_id: int, playlist: dict[str, Any] | None) -> 
 
 
 def finish_job(store: Store, job_id: int, width: int, height: int, duration_sec: float,
-               counts: dict[str, int], slides: list[dict[str, Any]]) -> bool:
+               counts: dict[str, int], slides: list[dict[str, Any]], crop: dict[str, Any] | None = None) -> bool:
     def mutate(record: Record) -> bool:
         if record["status"] not in RUNNING_STATUSES:
             return False
@@ -411,7 +423,7 @@ def finish_job(store: Store, job_id: int, width: int, height: int, duration_sec:
             # Build steps start out excluded: the completed slide after them
             # holds everything they show. One click in review brings any back.
             slides=[dict(slide, excluded=bool(slide.get("build_step"))) for slide in slides],
-            exports={}, finished_at=to_iso(utc_now()),
+            exports={}, finished_at=to_iso(utc_now()), crop=crop,
         )
         return True
 
@@ -484,6 +496,20 @@ def retry_job(store: Store, job_id: int) -> Job | None:
     return _update(store, job_id, mutate)
 
 
+def set_crop(store: Store, job_id: int, crop: dict[str, Any] | None, width: int, height: int) -> Job | None:
+    """Record a finished job's new crop. The run number moves on too: image
+    URLs carry it, and the images just changed. Decks already made show the
+    old crop, so their states are cleared."""
+
+    def mutate(record: Record) -> bool:
+        if record["status"] != STATUS_READY or exporting(record):
+            return False
+        record.update(crop=crop, width=width, height=height, exports={}, run=record.get("run", 1) + 1)
+        return True
+
+    return _update(store, job_id, mutate)
+
+
 def set_build_steps(store: Store, job_id: int, flags: list[bool], start_secs: list[float]) -> Job | None:
     """Re-mark build steps on a finished job (`manage detect-builds`).
     Exclusions the user made by hand on other slides are kept; slides that
@@ -501,6 +527,28 @@ def set_build_steps(store: Store, job_id: int, flags: list[bool], start_secs: li
             elif was:
                 slide["excluded"] = False
         record.setdefault("counts", {})["build_steps"] = sum(flags)
+        return True
+
+    return _update(store, job_id, mutate)
+
+
+def exporting(record: Record) -> bool:
+    """A deck is being built from the slide images right now."""
+    return any(state.get("status") == EXPORT_WORKING for state in (record.get("exports") or {}).values())
+
+
+def set_slides_excluded(store: Store, job_id: int, numbers: list[int], excluded: bool) -> Job | None:
+    """Leave several slides out of the deck, or bring them back, at once (a
+    range picked in Review). None if the job is not ready or a number is
+    not one of its slides."""
+    wanted = set(numbers)
+
+    def mutate(record: Record) -> bool:
+        if record["status"] != STATUS_READY or not wanted <= {slide["n"] for slide in record["slides"]}:
+            return False
+        for slide in record["slides"]:
+            if slide["n"] in wanted:
+                slide["excluded"] = bool(excluded)
         return True
 
     return _update(store, job_id, mutate)
