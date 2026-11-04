@@ -81,12 +81,13 @@ async def start_combined_export(request: Request) -> Response:
     user_id = actor_from(request).user.id
     for job_id in job_ids + left_out:
         job = await run(jobs.get_job, store, job_id)
+        job = None if job is None or job.deleted else job
         if job is None or job.user_id != user_id:
             return not_found("no such job")
     if not [job_id for job_id in job_ids if job_id not in left_out]:
         return bad_request("tick at least one video")
     if jobs.EXPORT_GSLIDES in kinds and not await run(_google_ready, store, cfg, user_id):
-        return error(409, "connect your Google account first (Profile -> Google Slides)")
+        return error(409, "connect your Google account first (Google Slides, in the sidebar)")
 
     combo = await run(combined.save_choice, store, user_id, batch.strip(), str(title or batch),
                       job_ids, left_out)

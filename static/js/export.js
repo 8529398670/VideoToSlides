@@ -35,7 +35,7 @@ const Export = {
     Dom.get( "export-gslides" ).addEventListener( "change" , this.renderReplace.bind( this ) );
     Dom.get( "export-setup" ).addEventListener( "click" , function () {
       dialog.close();
-      App.go( "settings" );
+      Nav.show( "app-settings" );
     } );
     dialog.addEventListener( "close" , function () { Export.pending = []; } );
   },

@@ -41,7 +41,7 @@ const Keys = {
   },
 
   async onCopy() {
-    await Dom.copy( Dom.get( "key-secret-value" ) , Dom.get( "key-copied-notice" ) );
+    await Dom.copy( Dom.get( "key-secret-value" ) );
   },
 
   async onCreate( event ) {
@@ -81,12 +81,25 @@ const Keys = {
     return I18n.get( "api_keys.status_active" );
   },
 
-  // revokeButton is shared by both tables: the only difference is which
-  // endpoint kills the key, so that is the parameter.
+  statusBadge( key ) {
+    const tone = key.revoked ? "secondary" : key.expired ? "warning" : "success";
+    return Dom.badge( Keys.statusText( key ) , tone );
+  },
+
+  // revokeButton and deleteButton are shared by both tables: the only
+  // difference is which endpoint acts on the key, so that is the parameter.
+  // Revoking keeps the row, marked dead; deleting takes it off the list.
+  // Revoke is only offered on a live key, delete on every key.
+  //
+  // Delete is undoable and revoke is not. The server only marks a deleted
+  // key, and can put it back for a few minutes, so delete asks nothing and
+  // offers Undo instead. Revoking says "stop trusting this" -- the leaked-key
+  // button -- and an undo would quietly trust it again, so it asks first and
+  // stays done.
   revokeButton( key , revoke ) {
-    if ( !key.live ) return Dom.el( "span" , { class: "muted" , text: "" } );
+    if ( !key.live ) return null;
     return Dom.el( "button" , {
-      class: "secondary small",
+      class: "btn btn-sm btn-outline-danger",
       text: I18n.get( "api_keys.revoke_button" ),
       on: { click: async function () {
         // An empty confirm message means "do not ask", following the same
@@ -100,6 +113,33 @@ const Keys = {
         } catch ( error ) { App.showError( error.message ); }
       } },
     } );
+  },
+
+  deleteButton( key , remove , restore ) {
+    return Dom.el( "button" , {
+      class: "btn btn-sm btn-outline-danger",
+      text: I18n.get( "api_keys.delete_button" ),
+      on: { click: async function () {
+        try {
+          await remove( key.id );
+          await Keys.refreshBoth();
+        } catch ( error ) {
+          App.showError( error.message );
+          return;
+        }
+        Undo.record( {
+          label: I18n.get( "undo.deleted_key" ),
+          toast: true,
+          undo: async () => { await restore( key.id ); await Keys.refreshBoth(); },
+          redo: async () => { await remove( key.id ); await Keys.refreshBoth(); },
+        } );
+      } },
+    } );
+  },
+
+  async refreshBoth() {
+    await Keys.refresh();
+    if ( Keys.me.role === "admin" ) await Keys.refreshAll();
   },
 
   async refresh() {
@@ -119,13 +159,14 @@ const Keys = {
       body.appendChild( Dom.el( "tr" , { children: [
         Dom.el( "td" , { text: key.name } ),
         Dom.el( "td" , { text: key.role } ),
-        Dom.el( "td" , { text: Keys.statusText( key ) } ),
+        Dom.el( "td" , { children: [ Keys.statusBadge( key ) ] } ),
         Dom.el( "td" , { text: Keys.formatWhen( key.last_used_at ) } ),
         Dom.el( "td" , { text: Keys.formatWhen( key.expires_at ) } ),
         Dom.el( "td" , { children: [
           Dom.el( "div" , { class: "row-actions" , children: [
             Keys.revokeButton( key , function ( id ) { return Api.revokeKey( id ); } ),
-          ] } ),
+            Keys.deleteButton( key , function ( id ) { return Api.deleteKey( id ); } , function ( id ) { return Api.restoreKey( id ); } ),
+          ].filter( Boolean ) } ),
         ] } ),
       ] } ) );
     } );
@@ -147,12 +188,13 @@ const Keys = {
         Dom.el( "td" , { text: key.display_name || ( "#" + key.user_id ) } ),
         Dom.el( "td" , { text: key.name } ),
         Dom.el( "td" , { text: key.role } ),
-        Dom.el( "td" , { text: Keys.statusText( key ) } ),
+        Dom.el( "td" , { children: [ Keys.statusBadge( key ) ] } ),
         Dom.el( "td" , { text: Keys.formatWhen( key.last_used_at ) } ),
         Dom.el( "td" , { children: [
           Dom.el( "div" , { class: "row-actions" , children: [
             Keys.revokeButton( key , function ( id ) { return Api.revokeAnyKey( id ); } ),
-          ] } ),
+            Keys.deleteButton( key , function ( id ) { return Api.deleteAnyKey( id ); } , function ( id ) { return Api.restoreAnyKey( id ); } ),
+          ].filter( Boolean ) } ),
         ] } ),
       ] } ) );
     } );

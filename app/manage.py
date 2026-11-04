@@ -16,14 +16,15 @@ account that owns it.
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from datetime import datetime
 from pathlib import Path
 
-from app.core import bootstrap, config, db, settings
+from app.core import bootstrap, config, db, logs, settings
 from app.jobs import crops, files
 from app.pipeline import runner
-from app.models import api_keys, credentials, jobs, login_tokens, users
+from app.models import api_keys, credentials, invite_links, jobs, login_tokens, users
 from app.models import settings as settings_model
 
 USAGE = """manage -- account administration for VideoToSlides
@@ -35,8 +36,14 @@ Usage:
   list-users                            id, name, role, status
   set-disabled    --user-id 3 [--enable]
   revoke-access   --user-id 3           end every session, login link and API key
+  delete-user     --user-id 3 --yes     remove the account and everything it held
+  transfer-owner  --user-id 3           make another enabled admin the owner
   list-keys       [--user-id 3]         API keys, whose they are, when last used
   create-key      --user-id 3 --name "CI" [--role user] [--days 90]
+  revoke-key      --key-id abc123       kill one API key now, keep its record
+  delete-key      --key-id abc123       kill one API key now and remove its record
+  create-invite   --user-id 1 --label "Book club" [--uses 10] [--days 30]
+                                        one link a group can join through
   revoke-key      --key-id abc123       kill one API key now
   list-jobs       [--user-id 3]         video jobs: status, slides, where the images are
   requeue-job     --job-id 12           run a job again (finished, failed or cancelled)
@@ -48,6 +55,13 @@ Usage:
                                         record a playlist's link and order on videos
                                         added before decks carried them
   paths                                 where this app keeps its state
+  logs            [--day 2026-11-02] [--q "status:5xx"] [--limit 50]
+                                        the activity log: days, or one day's
+                                        entries newest first, as JSON lines
+
+The owner is the first admin, and the one account that can delete other
+admins from the web UI. Nothing deletes or disables the owner -- move it with
+transfer-owner first. delete-user cannot be undone, hence --yes.
 
 An API key carries a role from the same set users do, so an admin-scoped key
 can do what an admin can and a user-scoped one cannot. A key never outranks
@@ -57,9 +71,9 @@ the server's configured default.
 These work whether or not the server is running: the database is opened
 directly, which SQLite's WAL mode makes safe alongside a live server.
 
-Every command reads the same config.yaml as the server (see "paths" for which
-one). Its server.secret_key in particular must be the one the data was written
-with, or the stored records cannot be decrypted.
+Every command reads the same config.yaml and secret.key as the server (see
+"paths" for which). secret.key in particular must hold the key the data was
+written with, or the stored records cannot be decrypted.
 """
 
 
@@ -92,6 +106,13 @@ def build_parser() -> argparse.ArgumentParser:
     p = commands.add_parser("revoke-access", help="end every session, login link and API key")
     p.add_argument("--user-id", type=int, required=True)
 
+    p = commands.add_parser("delete-user", help="remove an account and everything it held")
+    p.add_argument("--user-id", type=int, required=True)
+    p.add_argument("--yes", action="store_true", help="confirm: this cannot be undone")
+
+    p = commands.add_parser("transfer-owner", help="make another enabled admin the owner")
+    p.add_argument("--user-id", type=int, required=True)
+
     p = commands.add_parser("list-keys", help="API keys, whose they are, when last used")
     p.add_argument("--user-id", type=int, default=None, help="only this user's keys (default: everyone's)")
 
@@ -103,9 +124,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--days", type=int, default=None,
                    help="lifetime in days; 0 never expires; omit for the server default")
 
-    p = commands.add_parser("revoke-key", help="kill one API key now")
+    p = commands.add_parser("revoke-key", help="kill one API key now, keep its record")
     p.add_argument("--key-id", required=True, help="id of the key to revoke (from list-keys)")
 
+    p = commands.add_parser("delete-key", help="kill one API key now and remove its record")
+    p.add_argument("--key-id", required=True, help="id of the key to delete (from list-keys)")
+
+    p = commands.add_parser("create-invite", help="one link a whole group can join through")
+    p.add_argument("--user-id", type=int, required=True, help="id of the admin the link is made as")
+    p.add_argument("--label", required=True, help='what the link is for, e.g. "Book club"')
+    p.add_argument("--uses", type=int, default=10, help="how many people can join through it (1-1000)")
+    p.add_argument("--days", type=int, default=30, help="days until it stops working (1-365)")
     p = commands.add_parser("list-jobs", help="video jobs: status, slides, where the images are")
     p.add_argument("--user-id", type=int, default=None, help="only this user's jobs (default: everyone's)")
 
@@ -124,6 +153,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--user-id", type=int, default=None, help="only this user's jobs (default: everyone's)")
 
     commands.add_parser("paths", help="where this app keeps its state")
+
+    p = commands.add_parser("logs", help="the activity log: days, or one day's entries")
+    p.add_argument("--day", default="", help="a UTC date, YYYY-MM-DD; without it, list the days")
+    p.add_argument("--q", default="", help="a search, as typed on the Logs screen")
+    p.add_argument("--limit", type=int, default=50, help="entries to print, newest first (1-1000)")
     return parser
 
 
@@ -133,14 +167,25 @@ def run(arguments: list[str]) -> None:
         cfg = config.load()
     except config.ConfigError as error:
         raise ManageError(f"config error: {error}") from None
+    if cfg.secret_migrated:
+        print(f"MOVED server.secret_key out of {cfg.config_file} into {cfg.secret_file} -- back it up with the database.", file=sys.stderr)
 
     # "paths" reports configuration only, so it never needs the database and
     # stays useful when everything else is failing.
     if args.command == "paths":
         command_paths(cfg)
         return
+    # "logs" reads the log files, never the database, so it works the same
+    # with the server up or down -- the files are only ever appended to.
+    if args.command == "logs":
+        command_logs(cfg, args)
+        return
 
     store = db.open_store(cfg.database_path, cfg.secret_key, cfg.encrypt_at_rest)
+    # A database written before the owner marker existed gets one here too,
+    # so the owner rules hold for commands run before the server's first boot
+    # on the new version.
+    users.ensure_owner(store)
     # Say where this went. stderr, so piping list-users stays clean.
     print(f"[manage] database at {cfg.database_path}", file=sys.stderr)
 
@@ -151,9 +196,13 @@ def run(arguments: list[str]) -> None:
         "list-users": command_list_users,
         "set-disabled": command_set_disabled,
         "revoke-access": command_revoke_access,
+        "delete-user": command_delete_user,
+        "transfer-owner": command_transfer_owner,
         "list-keys": command_list_keys,
         "create-key": command_create_key,
         "revoke-key": command_revoke_key,
+        "delete-key": command_delete_key,
+        "create-invite": command_create_invite,
         "list-jobs": command_list_jobs,
         "requeue-job": command_requeue_job,
         "detect-builds": command_detect_builds,
@@ -162,7 +211,13 @@ def run(arguments: list[str]) -> None:
     }
     try:
         handlers[args.command](store, cfg, args)
-    except db.DecodeError as error:
+    except (
+        db.DecodeError,
+        credentials.OwnerProtectedError,
+        users.NotAdminError,
+        invite_links.BadInviteLinkError,
+        invite_links.InviteNotAdminError,
+    ) as error:
         raise ManageError(str(error)) from None
 
 
@@ -203,9 +258,13 @@ def command_list_users(store: db.Store, cfg: config.Config, args: argparse.Names
     if not rows:
         print('No users yet. Create the first admin with: python -m app manage bootstrap-admin --name "Your Name"')
         return
+    owner_id = users.get_owner_id(store)
     print(f"{'ID':<6} {'NAME':<30} {'ROLE':<8} STATUS")
     for user in rows:
-        print(f"{user.id:<6} {user.display_name:<30} {user.role:<8} {'disabled' if user.disabled else 'active'}")
+        status = "disabled" if user.disabled else "active"
+        if user.id == owner_id:
+            status += ", owner"
+        print(f"{user.id:<6} {user.display_name:<30} {user.role:<8} {status}")
 
 
 def command_set_disabled(store: db.Store, cfg: config.Config, args: argparse.Namespace) -> None:
@@ -222,7 +281,9 @@ def command_revoke_access(store: db.Store, cfg: config.Config, args: argparse.Na
     may be in someone else's hands. The account stays enabled; follow it with
     reissue-login to let its owner back in."""
     user = require_user(store, args.user_id)
-    revoked = credentials.revoke_all_credentials(store, user.id)
+    # The operator may revoke the owner's access too -- see
+    # credentials.revoke_all_credentials.
+    revoked = credentials.revoke_all_credentials(store, user.id, allow_owner=True)
     if revoked is None:
         raise ManageError(f"no user with id {user.id}")
     print(
@@ -230,6 +291,43 @@ def command_revoke_access(store: db.Store, cfg: config.Config, args: argparse.Na
         f"{revoked.login_links} unused login links, revoked {revoked.api_keys} API keys"
     )
     print(f"To let them back in: python -m app manage reissue-login --user-id {user.id}")
+
+
+def command_delete_user(store: db.Store, cfg: config.Config, args: argparse.Namespace) -> None:
+    """Asks for --yes because nothing brings the account back: the id is never
+    reused and its keys and links are gone with it. Disabling is the
+    reversible option, and the error says so. Acts as the operator (actor
+    None): any account but the owner."""
+    if not args.yes:
+        raise ManageError(
+            f"delete-user cannot be undone; re-run with --yes "
+            f"(or use set-disabled --user-id {args.user_id} to keep the account)"
+        )
+    user = require_user(store, args.user_id)
+    removed = credentials.delete_user(store, user.id, None)
+    if removed is None:
+        raise ManageError(f"no user with id {user.id}")
+    print(
+        f"user #{user.id} ({user.display_name}) deleted, with {removed.sessions} sessions, "
+        f"{removed.login_links} login links and {removed.api_keys} API keys"
+    )
+
+
+def command_transfer_owner(store: db.Store, cfg: config.Config, args: argparse.Namespace) -> None:
+    user = users.transfer_owner(store, args.user_id)
+    if user is None:
+        raise ManageError(f"no user with id {args.user_id}")
+    print(f"user #{user.id} ({user.display_name}) is now the owner")
+
+
+def command_create_invite(store: db.Store, cfg: config.Config, args: argparse.Namespace) -> None:
+    """A link a whole group can join through, made as the admin --user-id: it
+    stops working if that admin is disabled or demoted."""
+    issued = invite_links.issue_invite_link_as(store, args.user_id, args.label, args.uses, args.days)
+    if issued is None:
+        raise ManageError(f"no user with id {args.user_id}")
+    credential, link = issued
+    bootstrap.print_invite_link(cfg, f"{link.label!r}, {link.max_uses} places", credential, format_time(link.expires_at))
 
 
 def format_time(value: datetime | None, absent: str = "never") -> str:
@@ -286,6 +384,7 @@ def command_create_key(store: db.Store, cfg: config.Config, args: argparse.Names
     except api_keys.APIKeyError as error:
         raise ManageError(str(error)) from None
     bootstrap.print_api_key(
+        cfg,
         f"{key.role}-scoped {key.name!r} for #{owner.id} {owner.display_name!r}",
         credential,
         format_time(key.expires_at),
@@ -299,6 +398,37 @@ def command_revoke_key(store: db.Store, cfg: config.Config, args: argparse.Names
     print(f"api key {key.id} ({key.name!r}, owner #{key.user_id}) revoked -- it stops working immediately")
 
 
+def command_delete_key(store: db.Store, cfg: config.Config, args: argparse.Namespace) -> None:
+    """revoke-key without the record left behind. Unlike deleting in the web
+    UI there is no undo here, so the row goes at once (purge_api_key)."""
+    key = api_keys.get_api_key(store, args.key_id)
+    if key is None or not api_keys.purge_api_key(store, key.id):
+        raise ManageError(f"no api key with id {args.key_id}")
+    print(f"api key {key.id} ({key.name!r}, owner #{key.user_id}) deleted -- it stops working immediately")
+
+
+def command_logs(cfg: config.Config, args: argparse.Namespace) -> None:
+    reader = logs.Logger(cfg.logs, cfg.secret_key, cfg.encrypt_at_rest)
+    query = logs.Query(args.q)
+    if not args.day:
+        days, total = reader.days(query)
+        for row in days:
+            line = f"{row['date']}  {row['entries']:7d} entries  {row['errors']:5d} errors  {row['bytes']:9d} bytes"
+            if "matches" in row:
+                line += f"  {row['matches']} matches"
+            if row["compressed"]:
+                line += "  (gzipped)"
+            print(line)
+        print(f"{total} bytes in {cfg.logs.dir}")
+        return
+    if not 1 <= args.limit <= 1000:
+        raise ManageError("--limit must be 1-1000")
+    try:
+        records, _ = reader.read_day(args.day, query, -1, args.limit)
+    except logs.BadDayError:
+        raise ManageError("--day must be a date like 2026-11-02") from None
+    for record in records:
+        print(json.dumps(record, ensure_ascii=False))
 def command_list_jobs(store: db.Store, cfg: config.Config, args: argparse.Namespace) -> None:
     found = jobs.list_jobs(store)
     if args.user_id is not None:
@@ -403,12 +533,17 @@ def command_paths(cfg: config.Config) -> None:
     can only settle by reading the source or the startup log."""
 
     def note(path: str) -> str:
-        return "" if Path(path).exists() else "  (absent -- optional)"
+        return "" if Path(path).exists() else "  (absent -- the bundled copy is used)"
 
-    print(f"{'config':<14} {cfg.config_file}  (holds the secret key)")
+    print(f"{'config':<14} {cfg.config_file}")
+    print(f"{'secret':<14} {cfg.secret_file}  (the secret key: back it up with the database)")
+    print(f"{'project dir':<14} {cfg.project_dir}  (relative paths in the config start here)")
+    print(f"{'url':<14} {cfg.url}  (from {cfg.url_source})")
     print(f"{'app dir':<14} {cfg.app_dir}")
     print(f"{'database':<14} {cfg.database_path}  (plus -wal and -shm files while in use)")
     print(f"{'storage':<14} {cfg.storage_dir}")
+    print(f"{'logs':<14} {cfg.logs.dir}")
+    print(f"{'static':<14} {cfg.static_dir}{note(cfg.static_dir)}")
     print(f"{'language':<14} {cfg.language_file}{note(cfg.language_file)}")
     if cfg.config_warning:
         print(f"{'warning':<14} {cfg.config_warning}")
@@ -417,10 +552,10 @@ def command_paths(cfg: config.Config) -> None:
     # cover, so say which case this is rather than leaving it to be worked out
     # from the paths above.
     print("")
-    print("Change any of these in config.yaml (server.app_dir moves the app dir).")
-    if cfg.config_file.parent == cfg.app_dir:
-        print("Back up the app dir as a unit -- app.db is unreadable without the key in config.yaml.")
+    print(f"Change any of these in {cfg.config_file} (server.app_dir moves the app dir).")
+    if cfg.secret_file.parent == cfg.app_dir:
+        print("Back up the app dir as a unit -- app.db is unreadable without secret.key.")
     else:
-        print("config.yaml is NOT in the app dir. Back up both; app.db is unreadable without")
-        print("the key in config.yaml, and either one alone is useless.")
+        print("secret.key is NOT in the app dir. Back up config.yaml, secret.key and the app")
+        print("dir together; app.db is unreadable without secret.key.")
     print("Stop the server before copying app.db, or the copy can miss writes still in app.db-wal.")

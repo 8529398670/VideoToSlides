@@ -158,9 +158,9 @@ const Upload = {
 
   row( item ) {
     const bar = Dom.el( "progress" , { attrs: { max: "100" , value: "0" } } );
-    const status = Dom.el( "span" , { class: "muted small-text" , text: I18n.get( "convert.upload_waiting" ) } );
+    const status = Dom.el( "span" , { class: "small text-body-secondary" , text: I18n.get( "convert.upload_waiting" ) } );
     const cancel = Dom.el( "button" , {
-      class: "secondary small",
+      class: "btn btn-sm btn-outline-secondary",
       text: I18n.get( "convert.upload_cancel" ),
       attrs: { type: "button" },
       on: { click: function () { Upload.cancel( item ); } },
@@ -168,7 +168,7 @@ const Upload = {
     const li = Dom.el( "li" , { class: "upload-row" , children: [
       Dom.el( "div" , { class: "upload-name" , children: [
         Dom.el( "span" , { text: item.file.name } ),
-        Dom.el( "span" , { class: "muted small-text" , text: I18n.bytes( item.file.size ) } ),
+        Dom.el( "span" , { class: "small text-body-secondary" , text: I18n.bytes( item.file.size ) } ),
       ] } ),
       bar,
       Dom.el( "div" , { class: "upload-foot" , children: [ status , cancel ] } ),

@@ -33,14 +33,14 @@ const Jobs = {
     } );
     await this.refresh();
     // Back from Google's consent screen: reopen the prompt that sent the
-    // person there, or else show the Account view, where the outcome is.
+    // person there, or else show the Google Slides screen, where the outcome is.
     if ( Google.returned ) {
       const connected = Google.returned === "connected";
       const resumedCombined = connected && await Combine.resumeAfterGoogle();
       const resumed = connected && ( await Export.resumeAfterGoogle( this.jobs ) || resumedCombined );
       if ( resumedCombined ) this.refresh();
       if ( !resumed ) {
-        App.go( "account" );
+        window.location.hash = "google";
       }
     }
   },
@@ -178,13 +178,13 @@ const Jobs = {
         Dom.el( "span" , { class: "batch-chevron" , attrs: { "aria-hidden": "true" } } ),
         Dom.el( "span" , { class: "batch-heading" , children: [
           Dom.el( "h3" , { text: group.batch } ),
-          Dom.el( "span" , { class: "muted small-text" , text: status.join( " · " ) } ),
+          Dom.el( "span" , { class: "small text-body-secondary" , text: status.join( " · " ) } ),
         ] } ),
       ],
     } );
     const converting = ready.length < 2 ? [] : [
       Dom.el( "button" , {
-        class: "small",
+        class: "btn btn-sm btn-primary",
         text: I18n.format( "jobs.convert_all" , { count: ready.length } ),
         attrs: { type: "button" },
         on: { click: function () { Export.prompt( ready ); } },
@@ -227,17 +227,17 @@ const Jobs = {
       const state = entry[ 0 ];
       const kind = entry[ 1 ];
       if ( !state ) return;
-      if ( state.status === "working" ) lines.push( Dom.el( "p" , { class: "muted small-text" , text: I18n.get( "combine." + kind + "_working" ) } ) );
+      if ( state.status === "working" ) lines.push( Dom.el( "p" , { class: "small text-body-secondary" , text: I18n.get( "combine." + kind + "_working" ) } ) );
       if ( state.status === "done" ) links.push( Jobs.link( "combine." + kind + "_download" , entry[ 2 ] , { download: "" } ) );
-      if ( state.status === "failed" ) lines.push( Dom.el( "p" , { class: "notice notice-error" , text: I18n.format( "combine." + kind + "_failed" , { error: state.error || "" } ) } ) );
+      if ( state.status === "failed" ) lines.push( Dom.el( "p" , { class: "alert alert-danger" , text: I18n.format( "combine." + kind + "_failed" , { error: state.error || "" } ) } ) );
     } );
     if ( gslides ) {
-      if ( gslides.status === "working" ) lines.push( Dom.el( "p" , { class: "muted small-text" , text: I18n.get( "combine.gslides_working" ) } ) );
-      if ( gslides.status === "failed" ) lines.push( Dom.el( "p" , { class: "notice notice-error" , text: I18n.format( "combine.gslides_failed" , { error: gslides.error || "" } ) } ) );
+      if ( gslides.status === "working" ) lines.push( Dom.el( "p" , { class: "small text-body-secondary" , text: I18n.get( "combine.gslides_working" ) } ) );
+      if ( gslides.status === "failed" ) lines.push( Dom.el( "p" , { class: "alert alert-danger" , text: I18n.format( "combine.gslides_failed" , { error: gslides.error || "" } ) } ) );
     }
     if ( combo.gslides_url && !( gslides && gslides.status === "working" ) ) {
       links.unshift(
-        this.link( "combine.gslides_open" , combo.gslides_url , { target: "_blank" , rel: "noopener noreferrer" } , "primary" ),
+        this.link( "combine.gslides_open" , combo.gslides_url , { target: "_blank" , rel: "noopener noreferrer" } , "btn-primary" ),
         this.button( "export.gslides_delete" , function () {
           Jobs.act( function () { return Api.deleteCombinedGslides( combo.id ); } ,
             "jobs.combined_gslides_delete_confirm" , combo.title );
@@ -245,7 +245,7 @@ const Jobs = {
       );
     }
     if ( links.length ) lines.push( Dom.el( "div" , { class: "job-gslides" , children: links } ) );
-    if ( lines.length ) lines.unshift( Dom.el( "p" , { class: "small-text" , text: I18n.get( "jobs.combined_label" ) + " — " + combo.title } ) );
+    if ( lines.length ) lines.unshift( Dom.el( "p" , { class: "small" , text: I18n.get( "jobs.combined_label" ) + " — " + combo.title } ) );
     return lines;
   },
 
@@ -276,9 +276,15 @@ const Jobs = {
     return parts.filter( Boolean ).join( " · " );
   },
 
+  // Bootstrap's badge colours for a job's status.
+  statusTone( job ) {
+    const tones = { ready: "text-bg-success" , failed: "text-bg-danger" , cancelled: "text-bg-secondary" , queued: "text-bg-secondary" };
+    return tones[ job.status ] || "text-bg-primary";
+  },
+
   button( key , handler , style ) {
     return Dom.el( "button" , {
-      class: style || "secondary small",
+      class: style || "btn btn-sm btn-outline-secondary",
       text: I18n.get( key ),
       attrs: { type: "button" },
       on: { click: handler },
@@ -287,7 +293,7 @@ const Jobs = {
 
   link( key , href , options , style ) {
     const attrs = Object.assign( { href: href } , options || {} );
-    return Dom.el( "a" , { class: "button " + ( style || "secondary" ) , text: I18n.get( key ) , attrs: attrs } );
+    return Dom.el( "a" , { class: "btn btn-sm " + ( style || "btn-outline-secondary" ) , text: I18n.get( key ) , attrs: attrs } );
   },
 
   // One line per export: building / a link to the result / what went wrong.
@@ -300,21 +306,21 @@ const Jobs = {
       const state = entry[ 0 ];
       const kind = entry[ 1 ];
       if ( !state ) return;
-      if ( state.status === "working" ) lines.push( Dom.el( "p" , { class: "muted small-text" , text: I18n.get( "export." + kind + "_working" ) } ) );
+      if ( state.status === "working" ) lines.push( Dom.el( "p" , { class: "small text-body-secondary" , text: I18n.get( "export." + kind + "_working" ) } ) );
       if ( state.status === "done" ) downloads.push( Jobs.link( "export." + kind + "_download" , entry[ 2 ] , { download: "" } ) );
-      if ( state.status === "failed" ) lines.push( Dom.el( "p" , { class: "notice notice-error" , text: I18n.format( "export." + kind + "_failed" , { error: state.error || "" } ) } ) );
+      if ( state.status === "failed" ) lines.push( Dom.el( "p" , { class: "alert alert-danger" , text: I18n.format( "export." + kind + "_failed" , { error: state.error || "" } ) } ) );
     } );
     if ( downloads.length ) lines.push( Dom.el( "div" , { class: "job-gslides" , children: downloads } ) );
     if ( gslides ) {
-      if ( gslides.status === "working" ) lines.push( Dom.el( "p" , { class: "muted small-text" , text: I18n.get( "export.gslides_working" ) } ) );
-      if ( gslides.status === "failed" ) lines.push( Dom.el( "p" , { class: "notice notice-error" , text: I18n.format( "export.gslides_failed" , { error: gslides.error || "" } ) } ) );
+      if ( gslides.status === "working" ) lines.push( Dom.el( "p" , { class: "small text-body-secondary" , text: I18n.get( "export.gslides_working" ) } ) );
+      if ( gslides.status === "failed" ) lines.push( Dom.el( "p" , { class: "alert alert-danger" , text: I18n.format( "export.gslides_failed" , { error: gslides.error || "" } ) } ) );
     }
     // The job's deck, with a button that trashes just the deck. The deck
     // outlives a re-run, so this shows whenever one exists and is not being
     // replaced right now.
     if ( job.gslides_url && !( gslides && gslides.status === "working" ) ) {
       lines.push( Dom.el( "div" , { class: "job-gslides" , children: [
-        this.link( "export.gslides_open" , job.gslides_url , { target: "_blank" , rel: "noopener noreferrer" } , "primary" ),
+        this.link( "export.gslides_open" , job.gslides_url , { target: "_blank" , rel: "noopener noreferrer" } , "btn-primary" ),
         this.button( "export.gslides_delete" , function () {
           Jobs.act( function () { return Api.deleteGslides( job.id ); } , "export.gslides_delete_confirm" , job.title );
         } ),
@@ -330,16 +336,19 @@ const Jobs = {
     dialog.addEventListener( "close" , function () { Jobs.deleting = null; } );
   },
 
-  // Deleting a job with a Google deck asks whether the deck goes too; the
-  // answer starts at no, every time. Without a deck the usual question is
-  // asked -- or none, if that text is empty.
+  // Deleting is soft: the server keeps the video for ten minutes, so it
+  // happens at once and offers Undo. Only a Google deck needs a question,
+  // whether it goes to the Drive trash too; the answer starts at no, every
+  // time, and Undo does not bring it back.
   confirmDelete( job ) {
     this.openDelete( {
       title: I18n.get( "jobs.delete_title" ),
       question: I18n.format( "jobs.delete_confirm" , { title: job.title } ),
       googleText: I18n.get( "jobs.delete_google_label" ),
       decks: job.gslides_url ? 1 : 0,
+      undoLabel: I18n.get( "undo.job_deleted" ),
       call: function ( deleteGoogle ) { return Api.deleteJob( job.id , deleteGoogle ); },
+      ids: function () { return [ job.id ]; },
     } );
   },
 
@@ -353,13 +362,15 @@ const Jobs = {
       question: I18n.format( "jobs.delete_batch_confirm" , { title: group.batch , count: group.jobs.length } ),
       googleText: I18n.format( "jobs.delete_batch_google_label" , { count: decks } ),
       decks: decks,
+      undoLabel: I18n.get( "undo.batch_deleted" ),
       call: function ( deleteGoogle ) { return Api.deleteBatch( group.batch , deleteGoogle ); },
+      ids: function ( result ) { return result.job_ids; },
     } );
   },
 
   openDelete( target ) {
-    if ( !target.decks && target.question === "" ) {
-      this.act( function () { return target.call( false ); } );
+    if ( !target.decks ) {
+      this.deleteNow( target , false ).catch( function ( error ) { App.showError( error.message ); } );
       return;
     }
     this.deleting = target;
@@ -374,6 +385,25 @@ const Jobs = {
     Dom.get( "delete-dialog" ).showModal();
   },
 
+  // The delete itself, and its undo: each video back, one by one. Redo deletes
+  // again, leaving any Google deck alone.
+  async deleteNow( target , deleteGoogle ) {
+    const ids = target.ids( await target.call( deleteGoogle ) );
+    Undo.record( {
+      label: target.undoLabel,
+      toast: true,
+      undo: async function () {
+        for ( const id of ids ) await Api.restoreJob( id );
+        await Jobs.refresh();
+      },
+      redo: async function () {
+        await target.call( false );
+        await Jobs.refresh();
+      },
+    } );
+    await this.refresh();
+  },
+
   async onDeleteSubmit( event ) {
     event.preventDefault();
     const target = this.deleting;
@@ -382,7 +412,7 @@ const Jobs = {
     const button = Dom.get( "delete-go" );
     button.disabled = true;
     try {
-      await target.call( deleteGoogle );
+      await this.deleteNow( target , deleteGoogle );
     } catch ( error ) {
       // Nothing was deleted; say why and leave the choice open.
       button.disabled = false;
@@ -391,7 +421,6 @@ const Jobs = {
       return;
     }
     Dom.get( "delete-dialog" ).close();
-    this.refresh();
   },
 
   async act( call , confirmKey , title ) {
@@ -415,7 +444,7 @@ const Jobs = {
       } ) );
     }
     if ( job.status === "ready" && job.slide_count > 0 ) {
-      actions.push( this.button( "jobs.convert_button" , function () { Export.prompt( [ job ] ); } , "small" ) );
+      actions.push( this.button( "jobs.convert_button" , function () { Export.prompt( [ job ] ); } , "btn btn-sm btn-primary" ) );
       actions.push( this.button( "jobs.review_button" , function () { Review.open( job.id ); } ) );
       actions.push( this.link( "jobs.images_button" , Api.imagesUrl( job ) , { download: "" } ) );
     }
@@ -447,9 +476,9 @@ const Jobs = {
 
     const body = [
       Dom.el( "div" , { class: "job-title" , text: job.title } ),
-      Dom.el( "div" , { class: "muted small-text" , text: this.meta( job ) } ),
+      Dom.el( "div" , { class: "small text-body-secondary" , text: this.meta( job ) } ),
       Dom.el( "div" , { class: "job-status" , children: [
-        Dom.el( "span" , { class: "badge badge-" + job.status , text: this.statusText( job ) } ),
+        Dom.el( "span" , { class: "badge " + this.statusTone( job ) , text: this.statusText( job ) } ),
       ] } ),
     ];
     if ( this.isActive( job ) && job.status !== "queued" ) {
@@ -461,10 +490,10 @@ const Jobs = {
     const counts = job.counts || {};
     if ( job.status === "ready" && job.slide_count <= 2 && ( counts.candidates || 0 ) >= 40 ) {
       const hint = I18n.get( "jobs.camera_hint" );
-      if ( hint !== "" ) body.push( Dom.el( "p" , { class: "muted small-text" , text: hint } ) );
+      if ( hint !== "" ) body.push( Dom.el( "p" , { class: "small text-body-secondary" , text: hint } ) );
     }
     if ( job.status === "failed" && job.error ) {
-      body.push( Dom.el( "p" , { class: "notice notice-error" , text: job.error } ) );
+      body.push( Dom.el( "p" , { class: "alert alert-danger" , text: job.error } ) );
     }
     this.exportLines( job ).forEach( function ( line ) { body.push( line ); } );
     body.push( Dom.el( "div" , { class: "job-actions" , children: actions } ) );

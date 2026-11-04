@@ -1,14 +1,15 @@
-"""Settings an admin can change from the browser (the gear icon), layered on
+"""Settings an admin can change from the browser, layered on
 top of the files that define their defaults:
 
-    config.yaml / app/core/defaults.yaml   server-side defaults (jobs, uploads,
+    config.yaml / config/defaults.yaml     server-side defaults (jobs, uploads,
                                            YouTube, the Google OAuth client)
     app/pipeline/tunables.py               slide-detection defaults
     the database ("settings" bucket)       what an admin changed -- wins
 
-Overrides live in the database rather than in config.yaml because the server
-cannot rewrite its own config (in the container it is mounted read-only),
-and because they are app state an admin manages, not deployment wiring.
+Overrides live in the database rather than in config.yaml because they are app
+state any admin manages, not deployment wiring -- config.yaml is the owner's,
+on the Server settings screen (app/routes/settings.py). An override wins over
+the file, and that screen says so next to each key it shadows.
 What needs a restart to change -- ports, the secret key, cookie and proxy
 settings, Docker limits, the upload chunk size -- stays in config.yaml only.
 
@@ -18,7 +19,8 @@ so adding a setting is one entry here plus its label in language.yaml.
 
 Applying is cheap and immediate. The server applies overrides at startup and
 again on every save (tunables are module attributes the pipeline reads at
-call time; config values replace the Config the routes and dispatcher read).
+call time; config values are the overlay on config_live.Holder, which the
+routes and the dispatcher read through).
 Each worker process applies them when it starts, so a change affects every
 job started after it.
 """
@@ -199,6 +201,18 @@ def apply_config(base: Config, overrides: dict[str, Any]) -> Config:
             value = int(value)
         changes[field.target] = value
     return dataclasses.replace(base, **changes) if changes else base
+
+
+def shadowed_paths(overrides: dict[str, Any]) -> set[str]:
+    """The config.yaml keys an override currently wins over, for the owner's
+    Server settings screen to point out. uploads.max_bytes is the one Config
+    field not spelled like its key."""
+    paths = set()
+    for key in overrides:
+        field = BY_KEY.get(key)
+        if field is not None and field.kind == "config":
+            paths.add("uploads.max_bytes" if field.target == "upload_max_bytes" else field.target.replace("_", ".", 1))
+    return paths
 
 
 def check(effective: Config) -> None:

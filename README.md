@@ -1,3 +1,48 @@
 # VideoToSlides
 
-- https://github.com/kagiorgos/slides-extractor
+Turns lecture recordings and YouTube videos into slide decks: finds the slides
+in a video, lets you review and crop them, and exports PowerPoint, PDF or
+Google Slides. Based on https://github.com/kagiorgos/slides-extractor
+
+## Run it
+
+```bash
+scripts/run.sh     # sets up .venv, (re)starts the server, prints its URL
+scripts/login.sh   # a login link for the owner
+```
+
+Needs Python 3.11+ and ffmpeg; YouTube downloads also need deno or node.
+`scripts/run.sh manage ...` is the admin CLI, and `docker/run.sh` builds and runs
+the hardened container.
+
+## Where things are
+
+| | |
+|---|---|
+| `config/config.yaml` | server and Docker settings (gitignored; `config.example.yaml` is the committed copy) |
+| `config/secret.key` | decrypts the database -- back it up with the app directory |
+| `config/language.yaml` | every string in the UI |
+| `~/.config/videotoslides/` | the database, slide images and activity logs |
+
+There are two settings screens. **Settings** (any admin) holds what an admin
+tunes day to day -- processing, the Google client, slide detection -- in the
+database. **Server** (the owner) is `config.yaml` itself. A value set on
+Settings wins, and Server marks each key it overrides.
+
+## For scripts and agents
+
+Every account can make API keys, sent as `Authorization: Bearer <key>`. The same
+keys speak MCP at `/mcp`, where an agent can queue videos, follow them, pick
+slides and start exports:
+
+```bash
+claude mcp add --transport http videotoslides http://localhost:8010/mcp --header "Authorization: Bearer <key>"
+```
+
+## Tests
+
+```bash
+.venv/bin/python -m unittest discover -s app/tests -t .
+```
+
+`pip install httpx` in the venv to run the route tests too; they skip without it.

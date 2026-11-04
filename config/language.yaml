@@ -1,0 +1,740 @@
+# Every piece of text the UI can show lives here, and nowhere else.
+#
+# Two rules make this useful rather than just indirection:
+#
+#   1. Translating or rewording the app is an edit to this file plus a
+#      restart. No HTML or JS changes, no rebuild.
+#   2. A key that is missing or empty ("") hides its element entirely. That
+#      is how you turn a label, a button, or a whole section off without
+#      touching the markup -- set it to "" and it disappears rather than
+#      rendering blank or showing a raw key name.
+#
+# This file is served to any visitor at /api/language, signed in or not, since
+# the signed-out page needs text too. Never put anything secret in it.
+
+app:
+  title: "VideoToSlides"
+  #tagline: "Videos to Slides"
+
+# The sidebar, one entry per signed-in screen. menu labels the header's
+# button that opens/collapses it.
+nav:
+  menu: "Menu"
+  close: "Close"
+  convert: "Videos"
+  google: "Google Slides"
+  account: "Account"
+  appearance: "Appearance"
+  pin: "PIN"
+  api_keys: "API keys"
+  admin_heading: "Admin"
+  users: "Users"
+  invite_links: "Invite links"
+  all_keys: "All API keys"
+  logs: "Logs"
+  app_settings: "Settings"
+  settings: "Server"
+
+# Short confirmations shown as a toast at the bottom of the screen.
+ui:
+  saved: "Saved."
+  copied: "Copied."
+
+# Ctrl+Z / Ctrl+Y (static/js/undo.js). The toast reads "<undone> <label>",
+# e.g. "Undone: theme change", with a Redo button. Actions that announce
+# themselves ("Name changed · Undo") use the label alone, capitalised, so a
+# label is a phrase that reads after "Undone:". "nothing" is shown when there
+# is nothing left to undo or redo; it is empty, so that toast is off. Empty
+# button keys drop the button and keep the toast.
+undo:
+  undone: "Undone:"
+  redone: "Redone:"
+  nothing: ""
+  failed: "That could not be undone."
+  conflict: "It was changed somewhere else in the meantime, so it was left as it is."
+  button: "Undo"
+  redo_button: "Redo"
+  theme: "theme change"
+  sidebar: "sidebar"
+  rename: "name changed"
+  deleted_key: "API key deleted"
+  deleted_invite: "invite link deleted"
+  settings: "settings change"
+  job_deleted: "video deleted"
+  batch_deleted: "videos deleted"
+  slides: "slide selection"
+  crop: "crop"
+
+# The Appearance card. Light is always the default; a pick is remembered in
+# this browser only. Names for the presets in static/js/theme.js.
+theme:
+  heading: "Appearance"
+  description: "Pick how this app looks in this browser."
+  preset_light: "Light"
+  preset_dark: "Dark"
+  preset_ocean: "Ocean"
+  preset_forest: "Forest"
+  preset_sepia: "Sepia"
+  preset_grape: "Grape"
+  preset_pink: "Pink"
+  preset_wsu: "WSU"
+  preset_midnight: "Midnight"
+  preset_slate: "Slate"
+  preset_dark_pink: "Dark pink"
+  preset_wsu_dark: "WSU dark"
+
+signed_out:
+  heading: "You are not signed in"
+  body: "There is no signup form here on purpose. Ask an admin for a one-time login link, or for your group's invite link."
+  invalid_link: "That login link is invalid, expired, or has already been used. Ask for a new one."
+
+login_confirm:
+  heading: "Sign in"
+  body: "This is a one-time login link. It stops working once you use it."
+  # {name} is replaced with the account currently signed in.
+  switch_warning: "You are signed in as {name}. Continuing signs you out of that account and into the one this link is for."
+  button: "Sign in"
+
+# What an invite link opens (/join/...). Nothing is created until a button
+# is pressed. {label} is the link's label, {name} the name typed or picked.
+join:
+  heading: "Join {label}"
+  body: "Type your name. If you have joined through this link before, type the same name to sign back in on this device."
+  name_label: "Your name"
+  name_placeholder: "Your name"
+  continue_button: "Continue"
+  did_you_mean: "Is one of these you?"
+  no_match: "Nobody with a name like that has joined through this link yet."
+  this_is_me: "That's me"
+  has_pin: "PIN"
+  create_new: "No, I'm new -- join as {name}"
+  create_first: "Join as {name}"
+  full: "This link has no places left. You can still sign back in if you joined through it before."
+  back_button: "Back"
+  pin_prompt: "Enter the PIN for {name}."
+  pin_label: "PIN"
+  pin_button: "Sign in"
+  switch_warning: "You are signed in as {name}. Continuing signs you out of that account."
+  invalid_heading: "This link is not working"
+  invalid: "This invite link is invalid, expired, or has been switched off. Ask whoever shared it for a new one."
+
+account:
+  heading: "Account"
+  display_name_label: "Display name"
+  display_name_placeholder: "Your name"
+  save_button: "Save"
+  logout_button: "Log out"
+  device_heading: "Sign in on another device"
+  device_description: "Make a one-time login link for your own account and open it on your phone or another computer. Making a new one cancels any earlier link you have not used yet; devices already signed in stay signed in."
+  device_button: "Make a login link"
+  device_link_notice: "Open this on the other device. It works once."
+  copy_button: "Copy"
+
+admin:
+  heading: "Admin"
+  description: "Create an account by minting a login link. Send the link to the person; it works once."
+  new_name_label: "Name"
+  new_name_placeholder: "Their name"
+  new_role_label: "Role"
+  role_user: "user"
+  role_admin: "admin"
+  create_button: "Create login link"
+  link_notice: "Send this one-time link. It is shown once and cannot be recovered, and any earlier unused link for this person has stopped working."
+  copy_button: "Copy"
+  table_name: "Name"
+  table_role: "Role"
+  table_status: "Status"
+  table_actions: "Actions"
+  status_active: "active"
+  status_disabled: "disabled"
+  reissue_button: "New link"
+  revoke_button: "Revoke access"
+  # {name} is replaced with the account's display name.
+  revoke_confirm: "End every session, unused login link and API key that {name} has? The account stays enabled; send them a new link to let them back in."
+  disable_button: "Disable"
+  enable_button: "Enable"
+  delete_button: "Delete"
+  # Empty this string to stop asking for confirmation before deleting.
+  delete_confirm: "Permanently delete {name}? Their sessions, login links and API keys go with the account, and it cannot be undone. Disable the account instead if they might come back."
+  # Shown after the role of the one owner account, e.g. "admin (owner)".
+  owner_label: "owner"
+
+api_keys:
+  heading: "API keys"
+  description: "For scripts, cron jobs, and other services. A key does exactly what your account can do -- send it as an Authorization: Bearer header. It is shown once."
+  name_label: "What is it for"
+  name_placeholder: "Bot-1"
+  role_label: "Permission"
+  role_user: "user"
+  role_admin: "admin (can manage accounts)"
+  days_label: "Expires in (days)"
+  days_placeholder: "leave blank for the default, 0 for never"
+  create_button: "Create key"
+  secret_notice: "Copy this now. It is shown once and cannot be recovered -- if you lose it, revoke the key and create another."
+  copy_button: "Copy"
+  table_name: "Name"
+  table_role: "Permission"
+  table_status: "Status"
+  table_last_used: "Last used"
+  table_expires: "Expires"
+  table_actions: "Actions"
+  status_active: "active"
+  status_revoked: "revoked"
+  status_expired: "expired"
+  never: "never"
+  revoke_button: "Revoke"
+  # Empty this string to stop asking for confirmation before revoking.
+  revoke_confirm: "Revoke this key? Anything using it stops working immediately."
+  delete_button: "Delete"
+  # Empty this string to stop asking for confirmation before deleting.
+
+# Only offered to non-admin accounts: an admin can never be signed in to
+# through an invite link, so a PIN would protect nothing.
+pin:
+  heading: "PIN"
+  description: "If you joined through an invite link, anyone else holding that link could pick your name and sign in as you. Set a PIN and it will be asked for. Nothing else uses it."
+  status_set: "A PIN is set."
+  status_none: "No PIN is set."
+  label: "New PIN"
+  placeholder: "4 to 8 digits"
+  save_button: "Set PIN"
+  clear_button: "Remove PIN"
+
+invite_links:
+  heading: "Invite links"
+  description: "One link for a group: post it in a group chat and each person who opens it joins as a new user, until the places run out. People who joined through it can sign back in on a new device with the same link."
+  label_label: "What is it for"
+  label_placeholder: "Group-1"
+  uses_label: "Places"
+  days_label: "Works for (days)"
+  create_button: "Create invite link"
+  link_notice: "Share this link with the group. It is shown once and cannot be recovered. Anyone holding it can join, so switch it off below if it goes somewhere it should not."
+  copy_button: "Copy"
+  table_label: "Link"
+  table_joined: "Joined"
+  table_status: "Status"
+  table_expires: "Expires"
+  table_actions: "Actions"
+  # {used} and {max} are numbers.
+  joined_of: "{used} of {max}"
+  status_live: "live"
+  status_full: "full"
+  status_expired: "expired"
+  status_revoked: "switched off"
+  # The admin who made it was disabled, deleted, or is no longer an admin.
+  status_orphaned: "maker no longer an admin"
+  revoke_button: "Switch off"
+  # Empty this string to stop asking for confirmation.
+  revoke_confirm: "Switch off this link? Nobody can join or sign back in through it any more. Accounts it made keep working."
+  delete_button: "Delete"
+  # Empty this string to stop asking for confirmation.
+
+admin_keys:
+  heading: "All API keys"
+  description: "Every key in this app and who owns it. Revoke or delete one to cut off whatever is using it, right away."
+  table_owner: "Owner"
+
+# The Logs screen (owner only; static/js/logs.js). Placeholders in {braces}
+# are filled in by the page. Days are UTC dates; times are the viewer's own.
+# kind_* label both the filter buttons and each row's badge.
+logs:
+  heading: "Logs"
+  description: "Everything this app has recorded: every request, every sign-in and admin action, and what people did on the page. Only you, the owner, can see this. Typed values, passwords and links are never recorded."
+  search_label: "Search"
+  search_placeholder: "Search, e.g. status:5xx user:ana -kind:request"
+  search_help: "Words match anywhere. Narrow with kind: user: status: path: ip: level: action: — commas mean or (kind:auth,admin), a leading minus excludes."
+  kinds_label: "Show only"
+  kind_request: "Request"
+  kind_ui: "Page"
+  kind_auth: "Sign-in"
+  kind_admin: "Admin"
+  kind_error: "Error"
+  kind_system: "System"
+  live_button: "Live"
+  prune_button: "Prune now"
+  # Empty this string to stop asking for confirmation.
+  prune_confirm: "Apply the retention rules from config.yaml now? Old days are compressed or deleted."
+  # {deleted} and {compressed} are counts of days.
+  pruned: "Pruned: {deleted} days deleted, {compressed} compressed."
+  # {days} {used} {max} {gzip} come from config.yaml's logs section.
+  settings_line: "Keeping {days} days, up to {max} (now {used}). Days older than {gzip} are compressed."
+  encrypted: "Encrypted on disk."
+  not_encrypted: "Not encrypted on disk."
+  dropped: "{count} entries dropped under load since start."
+  empty: "Nothing has been logged yet."
+  no_matches: "Nothing matches."
+  entries: "entries: {count}"
+  matches: "matches: {count}"
+  errors: "errors: {count}"
+  compressed: "compressed"
+  download_button: "Download"
+  delete_button: "Delete day"
+  # {date} is the day. Empty this string to stop asking for confirmation.
+  delete_confirm: "Delete every entry from {date}? This cannot be undone."
+  load_more: "Load more"
+  table_time: "Time"
+  table_kind: "Kind"
+  table_user: "Who"
+  table_what: "What"
+  table_ip: "IP"
+  anonymous: "signed out"
+  via_key: "(API key)"
+
+# The Settings screen (owner only; static/js/settings.js): config.yaml, one
+# field per setting. Placeholders in {braces} are filled in by the page. The
+# help text under each field is the comment above that key in
+# config/defaults.yaml, not something set here.
+settings:
+  heading: "Server settings"
+  overridden: "Overridden in Settings"
+  overridden_help: "An admin set this on the Settings screen, and that value wins over config.yaml. Reset it there for this one to apply."
+  description: "This is config.yaml, the file that configures this app. Saving writes only what you changed into the file, keeping its comments. Each setting says when a change takes effect. The file can also be edited by hand: the server notices within a few seconds."
+  file: "{file}"
+  secret_note: "The secret key is in {path}. It is never shown here; back it up with the database."
+  apply_live: "Live"
+  apply_live_help: "Takes effect as soon as it is saved."
+  apply_restart: "Restart"
+  apply_restart_help: "Saved now; takes effect when the server restarts."
+  apply_scripts: "Scripts"
+  apply_scripts_help: "Read by docker/run.sh the next time it runs."
+  # {running} is the value the server started with.
+  pending_restart: "Saved. The server keeps running with {running} until it restarts."
+  default: "Default: {value}"
+  empty: "(empty)"
+  list_help: "One per line."
+  locked: "Fixed inside the container. Change it in config/config.yaml on the host."
+  save_button: "Save changes"
+  reload_button: "Reload from file"
+  unsaved: "{count} unsaved"
+  saved: "Saved."
+  saved_restart: "Saved. Some changes take effect when the server restarts."
+  changed_on_disk: "config.yaml was changed while you were editing (by hand, or in another tab), so nothing was saved. Reload from file to see it."
+  # {error} says what is wrong with it.
+  invalid_file: "config.yaml does not validate, so the server is running on the last good version. {error}"
+  read_only: "The server cannot write config.yaml, so it can only be changed by editing the file by hand."
+  stale: "config.yaml was replaced on the host since this container started. Restart the container to see and change the new version."
+
+errors:
+  generic: "Something went wrong. Please try again."
+  network: "Could not reach the server."
+  # Error codes the invite link and PIN routes answer with, by name.
+  invite_link_invalid: "This invite link is invalid, expired, or has been switched off."
+  invite_link_full: "This link has no places left."
+  no_such_account: "That account cannot sign in through this link."
+  pin_needed: "Enter the PIN."
+  pin_wrong: "That PIN is not right."
+  pin_locked: "Too many wrong PINs. Try again in 15 minutes."
+  bad_pin: "A PIN is 4 to 8 digits."
+  logs_today: "Today's log is still being written, so it cannot be deleted."
+  # The Settings screen's save, by code.
+  settings_changed: "config.yaml was changed while you were editing. Reload from file to see it."
+  settings_stale: "config.yaml was replaced on the host. Restart the container first."
+  settings_read_only: "The server cannot write config.yaml."
+  settings_locked: "That setting cannot be changed from inside the container."
+  invalid_settings: "That value is not allowed."
+  unknown_setting: "There is no such setting."
+  settings_hand_edit: "config.yaml is written in a way this screen cannot change. Edit the file by hand."
+
+units:
+  bytes: "{value} B"
+  kb: "{value} KB"
+  mb: "{value} MB"
+  gb: "{value} GB"
+  tb: "{value} TB"
+
+convert:
+  heading: "Add videos"
+  drop_title: "Drop videos or folders here"
+  drop_hint: "Each video becomes a folder of slide images. Lecture recordings work best."
+  pick_files: "Choose videos"
+  pick_folder: "Choose a folder"
+  # {count} files skipped; {types} is the list of accepted extensions.
+  skipped: "Skipped {count} file(s) that are not videos ({types})."
+  upload_waiting: "Waiting…"
+  upload_cancel: "Cancel"
+  # {done} and {total} are sizes like "120 MB"; {percent} is a number.
+  upload_progress: "{done} of {total} ({percent}%)"
+  upload_retrying: "Connection trouble, retrying ({attempt})…"
+  upload_finishing: "Finishing…"
+  upload_done: "Uploaded — queued for conversion."
+  upload_failed: "Upload failed: {error}"
+  youtube_label: "Or paste a YouTube link"
+  youtube_placeholder: "https://www.youtube.com/watch?v=…"
+  youtube_button: "Add"
+  youtube_working: "Looking it up…"
+  youtube_hint: "A video, a playlist (…/playlist?list=…), or a channel's videos page (…/@name/videos). Each video becomes its own job."
+  youtube_added_one: "Added “{title}”."
+  youtube_added_many: "Added {count} videos from “{batch}”."
+
+jobs:
+  heading: "Your videos"
+  empty: "Nothing here yet. Add a video above and its slides will appear here."
+  source_upload: "Uploaded"
+  source_youtube: "YouTube"
+  status_queued: "Waiting in line"
+  status_fetching: "Downloading ahead"
+  status_downloaded: "Downloaded — waiting its turn"
+  status_starting: "Starting"
+  status_downloading: "Downloading"
+  status_scanning: "Finding slides"
+  status_extracting: "Capturing slides"
+  status_filtering: "Removing duplicates"
+  status_failed: "Failed"
+  status_cancelled: "Cancelled"
+  slides: "{count} slides"
+  slides_one: "1 slide"
+  no_slides: "No slides found"
+  camera_hint: "This looks like a camera recording of a speaker rather than screen-recorded slides, so almost everything was treated as camera movement. Slide detection works on recordings of the slides themselves (with or without a small webcam pane)."
+  excluded: "{count} excluded"
+  build_steps_hidden: "{count} build steps hidden"
+  cropped: "Cropped to slide"
+  rerun_button: "Run again"
+  # {title} is the video's title. Empty this to run again without asking.
+  rerun_confirm: "Process “{title}” again? Its slides, exclusions and exported links are replaced. YouTube videos are downloaded again."
+  batch_progress: "{done} of {total} finished"
+  batch_failed: "{count} failed"
+  convert_all: "Convert all ({count})"
+  convert_all_one: "Convert all into one"
+  combined_label: "All in one deck"
+  # {title} is the combined deck's title.
+  combined_gslides_delete_confirm: "Move the combined Google Slides deck “{title}” to the trash in Google Drive? The videos stay here."
+  convert_button: "Convert"
+  review_button: "Review slides"
+  images_button: "Images (.zip)"
+  cancel_button: "Cancel"
+  retry_button: "Retry"
+  delete_button: "Delete"
+  # {title} is the video's title. Asked only when it has a Google deck: a
+  # plain delete happens at once and offers Undo.
+  delete_confirm: "Delete “{title}” and its slides?"
+  delete_title: "Delete video"
+  delete_google_label: "Also move the Google Slides deck to the trash in Google Drive"
+  delete_cancel: "Cancel"
+  delete_go: "Delete"
+  delete_batch_button: "Delete all"
+  delete_batch_title: "Delete all videos"
+  # {title} is the playlist or folder name; {count} how many videos it holds.
+  delete_batch_confirm: "Delete all {count} videos in “{title}”, their slides and any combined deck?"
+  delete_batch_google_label: "Also move their Google Slides decks ({count}) to the trash in Google Drive"
+
+export:
+  ready_one: "“{title}” is ready"
+  ready_many: "{count} videos are ready"
+  summary: "{count} slides ready. Turn them into a deck?"
+  list_item: "{title} — {count} slides"
+  choose: "Create"
+  pptx: "PowerPoint (.pptx)"
+  pdf: "PDF"
+  gslides: "Google Slides"
+  replace_label: "Replace the existing Google Slides deck (same link)"
+  google_as: "Saved to the Google Drive of {email}."
+  google_will_connect: "You'll sign in to Google once; the deck is then created in your Google Drive."
+  google_needs_setup: "Google Slides isn't set up on this server yet."
+  google_ask_admin: "Google Slides isn't set up on this server yet — ask an admin."
+  setup_button: "Set up Google Slides"
+  choose_one: "Pick at least one: Google Slides, PowerPoint or PDF."
+  review_button: "Review slides first"
+  later_button: "Not now"
+  convert_button: "Convert"
+  pptx_working: "Building PowerPoint…"
+  pptx_download: "Download .pptx"
+  pptx_failed: "PowerPoint failed: {error}"
+  pdf_working: "Building PDF…"
+  pdf_download: "Download .pdf"
+  pdf_failed: "PDF failed: {error}"
+  gslides_working: "Uploading to Google Slides…"
+  gslides_open: "Open in Google Slides"
+  gslides_delete: "Delete Google Slides"
+  # {title} is the video's title. Empty this to delete without asking.
+  gslides_delete_confirm: "Move the Google Slides deck for “{title}” to the trash in Google Drive? The video and its slides stay here."
+  gslides_failed: "Google Slides failed: {error}"
+
+combine:
+  heading: "Convert all into one deck"
+  title_label: "Deck title"
+  hint: "Drag to change the order, or use the arrows. Untick a video to leave it out."
+  sort_button: "Sort by title"
+  drag_label: "Drag to reorder"
+  up_label: "Move up"
+  down_label: "Move down"
+  include_label: "Include {title}"
+  item_slides: "{count} slides"
+  summary: "{videos} videos · {slides} slides"
+  choose_one: "Tick at least one video."
+  cancel_button: "Cancel"
+  convert_button: "Convert"
+  pptx_working: "Building the combined PowerPoint…"
+  pptx_download: "Download combined .pptx"
+  pptx_failed: "Combined PowerPoint failed: {error}"
+  pdf: "PDF (with a bookmark for each video)"
+  pdf_working: "Building the combined PDF…"
+  pdf_download: "Download combined .pdf"
+  pdf_failed: "Combined PDF failed: {error}"
+  gslides_working: "Uploading the combined deck to Google Slides…"
+  gslides_open: "Open combined in Google Slides"
+  gslides_failed: "Combined Google Slides failed: {error}"
+
+review:
+  count: "{included} of {total} slides included"
+  hint: "Click a slide to select it (✓), Shift-click to select a range, Ctrl-click (⌘-click on a Mac) to add or remove one. Then leave the selection out of the deck, bring it back (or press X), or keep only the selection. Faded slides are left out. Changes save straight away. Double-click a slide to view it. Slides marked “Build step” are earlier stages of the slide after them (bullets still appearing), so they start out left out."
+  grid_label: "Slides"
+  # {count} slides selected.
+  selected: "{count} selected"
+  selected_none: "Nothing selected"
+  exclude_selected: "Leave out"
+  include_selected: "Include"
+  keep_only: "Keep only selected"
+  # {count} slides changed and saved.
+  saved_out: "Saved: {count} slide(s) left out of the deck."
+  saved_in: "Saved: {count} slide(s) brought back into the deck."
+  already_in: "Nothing to change: the selected slides are already in the deck."
+  already_out: "Nothing to change: the selected slides are already left out."
+  # {count} slides selected.
+  saved_only: "Saved: the deck is now the {count} selected slide(s)."
+  saved_crop: "Saved: every slide is cropped."
+  saved_uncrop: "Saved: slides are full frames again."
+  # {error} is the server's message.
+  save_failed: "Not saved: {error}"
+  select_all: "Select all"
+  select_none: "Clear selection"
+  crop_label: "Crop:"
+  crop_full: "Full frames"
+  crop_on: "Cropped to the slide area"
+  crop_draft: "Preview — not applied yet"
+  crop_draw: "Draw…"
+  crop_adjust: "Adjust…"
+  crop_detect: "Detect"
+  crop_detecting: "Detecting…"
+  crop_remove: "Remove crop"
+  crop_apply: "Apply to all slides"
+  crop_applying: "Cropping…"
+  crop_cancel: "Cancel"
+  crop_preview: "Preview on all slides"
+  crop_whole: "Whole frame"
+  crop_hint: "Drag to draw the slide area; drag inside it to move it, or its edges and corners to resize. The same rectangle applies to every slide — step through them to check it fits."
+  # {reason} explains why no slide area was found.
+  crop_not_found: "No slide area found: {reason}."
+  # {width} x {height} pixels of the cropped slide.
+  crop_size: "{width} × {height} px"
+  caption: "#{n} · {time}"
+  toggle_label: "Select slide {n}"
+  excluded_badge: "Excluded"
+  build_badge: "Build step"
+  view_button: "View"
+  convert_button: "Convert…"
+  close_button: "Close"
+  prev_button: "← Prev"
+  next_button: "Next →"
+  exclude_button: "Exclude"
+  include_button: "Include"
+
+google:
+  heading: "Google Slides"
+  description: "Decks go straight into your Google Drive as Google Slides. This app can only see the files it creates there."
+  not_connected: "Not connected."
+  connected_as: "Connected as {email}."
+  connect_button: "Connect Google account"
+  disconnect_button: "Disconnect"
+  disconnect_confirm: "Disconnect your Google account? Decks already in your Drive stay there."
+  connected_notice: "Google account connected."
+  failed_notice: "Connecting your Google account did not work. Please try again."
+  copy_button: "Copy"
+  copied_notice: "Copied."
+  noscope_notice: "Google didn't give this app access to Drive, so it can't create decks. Connect again, and on Google's screen tick the box for “See, edit, create and delete only the specific Google Drive files you use with this app”."
+  not_set_up_admin: "Google Slides isn't set up on this server yet."
+  setup_button: "Set it up in Settings"
+  not_set_up_user: "Google Slides isn't set up on this server yet. Ask an admin to set it up."
+
+# The app's own Settings screen (any admin): stored in the database, and wins
+# over config.yaml. `settings:` above is the owner's config.yaml screen.
+app_settings:
+  heading: "Settings"
+  description: "Settings for everyone using this app. Changes apply to videos processed after you save; nothing needs a restart. Defaults come from config.yaml (the Server screen) and app/pipeline/tunables.py; a value set here wins."
+  save_button: "Save changes"
+  discard_button: "Discard"
+  saved_notice: "Saved. New jobs use these settings."
+  unsaved_notice: "Unsaved changes"
+  reset_button: "Reset"
+  default_label: "Default: {value}"
+  changed_label: "changed"
+  value_on: "on"
+  value_off: "off"
+  secret_set: "set (leave blank to keep)"
+  secret_unset: "not set"
+  redirect_hint: "Register this exact address as an Authorized redirect URI on the Google Cloud client:"
+  google_steps: "One-time setup in Google Cloud (console.cloud.google.com): enable the Google Drive API; under Google Auth Platform set Branding and Audience (External — add your Google account as a Test user, or publish the app); then Clients → Create client → Web application, with the redirect address below. Paste its Client ID and secret here."
+  auto: "auto"
+  groups:
+    processing: "Processing"
+    google: "Google Slides"
+    scan: "Slide-change detection"
+    capture: "Capture timing"
+    noise: "Talking-head suppression"
+    duplicates: "Duplicate filtering"
+    builds: "Incremental builds"
+    crop: "Crop to slide"
+    output: "Output"
+  # {cpu} is the processor's name; {cores} logical cores, {physical} physical ones.
+  machine: "This computer: {cpu} — {cores} cores"
+  machine_physical: "This computer: {cpu} — {physical} cores, {cores} threads"
+  # {count} cores of {total}.
+  cores_value: "{count} of {total} cores"
+  cores_all: "All {total} cores (no limit)"
+  cores_default: "no limit"
+  fields:
+    cpu_limit:
+      label: "CPU cores to use"
+      help: "How many cores processing may keep busy, shared between the videos processed at once. All the way right is as fast as possible; lower it to keep the computer usable while videos process. Applies to videos started after saving."
+    low_priority:
+      label: "Run in the background"
+      help: "Processing gives way to everything else on the computer, so the mouse and other apps stay responsive. It still uses idle cores fully, so it is barely slower."
+    downloads_ahead:
+      label: "YouTube videos downloaded ahead"
+      help: "While one video is processed, the next ones download, so processing never waits on the network. One downloads at a time; this many may be waiting on disk. 0 = download each only when its turn comes."
+    max_concurrent:
+      label: "Videos processed at once"
+      help: "Each video already uses every core while scanning, so more than 1–2 mostly makes them all finish later."
+    scan_workers:
+      label: "Scan decoders per video"
+      help: "Parallel ffmpeg decoders while scanning. 0 = CPU cores minus one. Capped by CPU cores to use."
+    extract_workers:
+      label: "Frame grabs in parallel"
+      help: "ffmpeg processes capturing slide frames at once. More can cause disk contention. Capped by CPU cores to use."
+    keep_source:
+      label: "Keep videos after processing"
+      help: "Off saves disk space. On lets uploaded videos be processed again later."
+    upload_max_gb:
+      label: "Largest upload (GB)"
+      help: "Biggest single video accepted from the browser."
+    youtube_enabled:
+      label: "YouTube links"
+      help: "Show the YouTube box and accept video, playlist and channel links."
+    youtube_max_height:
+      label: "YouTube download resolution"
+      help: "Highest video height downloaded. Slides are readable well below 4K, and downloads are the slow part."
+    youtube_max_playlist_items:
+      label: "Playlist limit"
+      help: "Playlists and channels longer than this are cut off."
+    google_client_id:
+      label: "OAuth client ID"
+      help: "From the Google Cloud client (…apps.googleusercontent.com). Empty switches Google Slides export off."
+    google_client_secret:
+      label: "OAuth client secret"
+      help: "Stored encrypted. It is never shown again; type a new one to replace it."
+    google_redirect_url:
+      label: "Redirect address"
+      help: "Leave empty for the default shown below. Behind Docker or a reverse proxy, the address the browser actually uses."
+    stride:
+      label: "Frame step"
+      help: "Compare every Nth frame. Lower catches very brief flashes, but is proportionally slower."
+    coarse_diff_thresh:
+      label: "Change threshold"
+      help: "Average brightness change (0–255) between compared frames that counts as a slide change. Lower = more sensitive, more false positives."
+    gradual_window_sec:
+      label: "Fade window (s)"
+      help: "Also compare frames this far apart, to catch fade transitions too gradual for frame-to-frame."
+    gradual_cell_thresh:
+      label: "Fade: cell change"
+      help: "How much a patch of the picture must change to count towards a fade."
+    gradual_min_area:
+      label: "Fade: changed area"
+      help: "Fraction of the picture that must change for a fade (0–1). Keeps a moving webcam pane or one new bullet from counting."
+    min_gap_sec:
+      label: "Minimum gap between cuts (s)"
+      help: "Changes closer than this are reported once."
+    min_slide_sec:
+      label: "Transition burst (s)"
+      help: "Cuts closer than this are one transition (dissolve, wipe, animation); only its settled end is kept."
+    capture_pre_cut_sec:
+      label: "Capture before next change (s)"
+      help: "Each slide is captured this long before the next change, when every animated bullet has appeared."
+    capture_min_after_cut_sec:
+      label: "Capture after slide appears (s)"
+      help: "…but never sooner than this after the slide appeared, so the transition has settled."
+    noise_window_sec:
+      label: "Density window (s)"
+      help: "Window used to measure how often changes happen. Camera footage changes constantly; slides do not."
+    noise_min_rate:
+      label: "Changes per window"
+      help: "This many changes inside the window marks it as camera footage. Below 4 deletes real fast slide sequences."
+    noise_merge_gap_sec:
+      label: "Bridge gaps under (s)"
+      help: "Camera stretches separated by less than this are treated as one."
+    noise_min_run_duration_sec:
+      label: "Minimum camera stretch (s)"
+      help: "A camera stretch must last at least this long to be dropped…"
+    noise_min_run_len:
+      label: "Minimum changes in stretch"
+      help: "…and contain at least this many changes."
+    run_exit_quiet_sec:
+      label: "Quiet after camera (s)"
+      help: "If nothing changes for this long after a camera stretch, its last change is kept as a slide (the cut back to the slides)."
+    hash_size:
+      label: "Fingerprint size"
+      help: "Resolution of the perceptual fingerprint used to spot repeated captures."
+    hash_dist_thresh:
+      label: "Fingerprint difference"
+      help: "Fingerprint bits that must differ for a capture to count as new."
+    grid:
+      label: "Region grid"
+      help: "The picture is split into this many × this many regions for the duplicate check."
+    region_cell_thresh:
+      label: "Region change"
+      help: "Brightness change for a region to count as changed."
+    region_min_diff:
+      label: "Changed regions"
+      help: "Fraction of regions that must change for a capture to count as new. Both checks must agree before two captures are merged."
+    build_merge_enabled:
+      label: "Merge incremental builds"
+      help: "Leave out captures that the next capture only adds to (bullets still appearing). They stay in the review grid, excluded."
+    motion_pixel_thresh:
+      label: "Live-video pixel change"
+      help: "Brightness change that counts as movement when spotting live video (a webcam pane)."
+    motion_min_fraction:
+      label: "Live-video share"
+      help: "Pixels moving in at least this fraction of the video are ignored when comparing slides."
+    build_width:
+      label: "Comparison width (px)"
+      help: "Captures are compared at this width."
+    build_bg_tolerance:
+      label: "Background tolerance"
+      help: "Background brightness of two captures must match within this to be the same slide."
+    build_ink_thresh:
+      label: "Content threshold"
+      help: "Difference from the background that counts as content (text, drawings)."
+    build_cell:
+      label: "Comparison cell (px)"
+      help: "Size of the cells changes are counted in."
+    build_cell_min_pixels:
+      label: "Pixels per cell"
+      help: "Changed pixels a cell needs to count."
+    build_min_added_cells:
+      label: "Minimum added"
+      help: "The next capture must add at least this many cells of content."
+    build_max_loss_cells:
+      label: "Maximum lost"
+      help: "…while changing at most this many cells of existing content (a mouse pointer costs one or two)…"
+    build_max_loss_ratio:
+      label: "Maximum lost (share of added)"
+      help: "…or this fraction of what it adds, if that is more."
+    crop_change_thresh:
+      label: "Slide-content change"
+      help: "Brightness a pixel must vary by across the captures to count as slide content; the background around the slide never varies."
+    crop_snap_frac:
+      label: "Border reach"
+      help: "How far (share of the frame) the crop may reach past the slide's page colour to find its border, e.g. across a header bar."
+    crop_min_keep:
+      label: "Webcam cut-away limit"
+      help: "A webcam on top of the slide is cut away by trimming one side, but only while this share of the slide's content survives."
+    crop_min_area:
+      label: "Smallest slide area"
+      help: "A slide area smaller than this share of the frame counts as a failed detection, and the slides are left uncropped."
+    slide_width_in:
+      label: "Deck slide width (in)"
+      help: "PowerPoint slide width; the height follows the video's shape."
+    thumb_width:
+      label: "Thumbnail width (px)"
+      help: "Size of the review-grid previews."
+    jpeg_quality:
+      label: "Slide image quality"
+      help: "ffmpeg JPEG quality for captured slides: 2 is near-lossless, higher numbers are smaller and blurrier."

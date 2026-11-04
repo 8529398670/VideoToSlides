@@ -10,6 +10,8 @@ from __future__ import annotations
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
 
+from app.core.config import Config
+from app.core.db import Store
 from app.core.security import check_csrf
 from app.google import oauth
 from app.jobs import exports, files
@@ -29,6 +31,9 @@ from app.routes.helpers import (
 
 PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 PDF_MIME = "application/pdf"
+
+
+NOTHING_INCLUDED = "every slide is excluded -- include at least one"
 
 
 def _google_ready(store, cfg, user_id: int) -> bool:
@@ -51,16 +56,22 @@ async def start_export(request: Request) -> Response:
     if job is None:
         return not_found("no such job")
     cfg, store = get_config(request), get_store(request)
-    if jobs.EXPORT_GSLIDES in kinds and not await run(_google_ready, store, cfg, job.user_id):
-        return error(409, "connect your Google account first (Profile -> Google Slides)")
-    if not job.included_slides:
-        return bad_request("every slide is excluded -- include at least one")
-
-    started = await run(jobs.start_export, store, job.id, kinds)
-    if started is None:
-        return error(409, "the job is not ready, or that export is already running")
+    started = await run(start_checked, store, cfg, job, kinds)
+    if isinstance(started, str):
+        return error(409, started) if started != NOTHING_INCLUDED else bad_request(started)
     spawn(request, run(exports.run_export, store, cfg, job.id, kinds, gslides_new))
     return JSONResponse(started.to_public())
+
+
+def start_checked(store: Store, cfg: Config, job: jobs.Job, kinds: list[str]) -> jobs.Job | str:
+    """Mark the export as started, or say why it cannot. The caller then runs
+    it. Shared with the MCP tool."""
+    if jobs.EXPORT_GSLIDES in kinds and not _google_ready(store, cfg, job.user_id):
+        return "connect your Google account first (Google Slides, in the sidebar)"
+    if not job.included_slides:
+        return NOTHING_INCLUDED
+    started = jobs.start_export(store, job.id, kinds)
+    return "the job is not ready, or that export is already running" if started is None else started
 
 
 async def delete_gslides(request: Request) -> Response:

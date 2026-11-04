@@ -10,10 +10,12 @@ from __future__ import annotations
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
+from app.core.db import Store
+from app.core.logs import KIND_ADMIN
 from app.core.security import actor_from, check_csrf
 from app.google import oauth
 from app.jobs import crops, exports, files
-from app.models import combined, jobs
+from app.models import RestoreError, combined, jobs
 from app.pipeline import crop
 from app.routes.helpers import (
     bad_request,
@@ -24,9 +26,12 @@ from app.routes.helpers import (
     get_store,
     not_found,
     owned_job,
+    parse_id,
     read_json,
+    restore_refused,
     run,
 )
+from app.routes.logs import audit
 
 
 async def list_jobs(request: Request) -> Response:
@@ -72,22 +77,29 @@ async def retry_job(request: Request) -> Response:
     job = await owned_job(request)
     if job is None:
         return not_found("no such job")
-    if job.status == jobs.STATUS_READY and not job.can_rerun:
-        return error(409, "the uploaded video was not kept after processing -- upload it again")
-    retried = await run(jobs.retry_job, get_store(request), job.id)
-    if retried is None:
-        return error(409, "only a finished, failed or cancelled job can be run again")
+    retried = await run(retry_checked, get_store(request), job)
+    if isinstance(retried, str):
+        return error(409, retried)
     get_dispatcher(request).poke()
     return JSONResponse(retried.to_public())
 
 
+def retry_checked(store: Store, job: jobs.Job) -> jobs.Job | str:
+    """Put a job back in the queue, or say why not. Shared with the MCP tool."""
+    if job.status == jobs.STATUS_READY and not job.can_rerun:
+        return "the uploaded video was not kept after processing -- upload it again"
+    retried = jobs.retry_job(store, job.id)
+    return "only a finished, failed or cancelled job can be run again" if retried is None else retried
+
+
 async def delete_job(request: Request) -> Response:
-    """Removes the record and every file. A running job is stopped first, so
-    its worker is not writing into a directory that is being deleted.
+    """Takes the job out of every listing; restore_job puts it back, and the
+    purge removes it and its files once the undo window has passed. A running
+    job is stopped first, and comes back cancelled.
 
     With delete_google, the job's Google Slides deck goes to the Drive trash
     first; if that fails nothing is deleted, so the person can try again or
-    keep the deck."""
+    keep the deck. Undo does not bring that deck back out of the trash."""
     body = await _checked_body(request)
     if body is None:
         return forbidden("invalid csrf token")
@@ -100,10 +112,30 @@ async def delete_job(request: Request) -> Response:
             await run(exports.delete_google_deck, store, get_config(request), job)
         except (exports.ExportError, oauth.GoogleError) as failure:
             return error(502, f"the Google Slides deck could not be deleted: {failure}")
+        await run(jobs.forget_gslides, store, job.id, job.gslides_file_id)
     await _remove(request, job)
     if job.batch:
         await run(_drop_empty_combined, store, get_config(request), job.user_id, job.batch)
+    audit(request, KIND_ADMIN, "job deleted", {"job_id": job.id, "title": job.title})
     return JSONResponse({"ok": True})
+
+
+async def restore_job(request: Request) -> Response:
+    """Undo delete_job or delete_batch, one job at a time, within the
+    RESTORE_WINDOW. Someone else's job answers like a missing one."""
+    if not await _csrf_ok(request):
+        return forbidden("invalid csrf token")
+    job_id = parse_id(request.path_params.get("job_id", ""))
+    store, actor = get_store(request), actor_from(request)
+    found = None if job_id is None else await run(jobs.get_job, store, job_id)
+    if found is None or found.user_id != actor.user.id:
+        return not_found("no such job")
+    try:
+        restored = await run(jobs.restore_job, store, found.id, actor.user.id, actor.is_admin)
+    except RestoreError as refusal:
+        return restore_refused(refusal)
+    audit(request, KIND_ADMIN, "job restored", {"job_id": found.id})
+    return JSONResponse(restored.to_public())
 
 
 async def _remove(request: Request, job: jobs.Job) -> None:
@@ -111,15 +143,16 @@ async def _remove(request: Request, job: jobs.Job) -> None:
     if job.active:
         await run(jobs.cancel_job, store, job.id)
         await get_dispatcher(request).cancel(job.id)
-    await run(jobs.delete_job, store, job.id)
-    await run(files.delete_job_files, get_config(request), job.id)
+    await run(jobs.soft_delete_job, store, job.id, actor_from(request).user.id)
 
 
 async def delete_batch(request: Request) -> Response:
-    """Every video of one batch, and its combined deck. With delete_google,
-    all their Google Slides decks go to the Drive trash first; if any of
-    that fails nothing is deleted here (decks already trashed stay in the
-    Drive trash, where they can be restored)."""
+    """Every video of one batch, and its combined deck. The videos can be put
+    back one by one (restore_job); the combined deck is made from them, so it
+    is simply made again. With delete_google, all their Google Slides decks go
+    to the Drive trash first; if any of that fails nothing is deleted here
+    (decks already trashed stay in the Drive trash, where they can be
+    restored)."""
     body = await _checked_body(request)
     if body is None:
         return forbidden("invalid csrf token")
@@ -147,13 +180,17 @@ async def delete_batch(request: Request) -> Response:
                 last = str(failure)
         if failures:
             return error(502, f"{failures} of {len(decks)} Google Slides deck(s) could not be deleted: {last}")
+        for job in found:
+            if job.gslides_file_id:
+                await run(jobs.forget_gslides, store, job.id, job.gslides_file_id)
 
     for job in found:
         await _remove(request, job)
     if combo is not None:
         await run(combined.delete, store, combo.id)
         await run(files.delete_combined_files, cfg, combo.id)
-    return JSONResponse({"ok": True, "deleted": len(found)})
+    audit(request, KIND_ADMIN, "batch deleted", {"batch": batch, "jobs": [job.id for job in found]})
+    return JSONResponse({"ok": True, "deleted": len(found), "job_ids": [job.id for job in found]})
 
 
 def _drop_empty_combined(store, cfg, user_id: int, batch: str) -> None:

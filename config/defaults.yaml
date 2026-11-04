@@ -1,0 +1,251 @@
+# VideoToSlides -- the one configuration file.
+#
+# Everything is configured here: the server and the Docker container. Nothing
+# reads environment variables. Every key is optional; a key you leave out
+# takes the value shown in this file.
+#
+# The secret key is not here: it is in secret.key, beside this file: 64
+# hex characters, mode 0600, never committed (.gitignore), never baked into an
+# image (.dockerignore). Back the two up together with the app directory.
+#
+# It can be changed while the server runs -- by hand, or from the owner's
+# Settings screen, which edits only the values it changes and leaves every
+# comment where it is. The server checks this file every two seconds; an
+# edit that does not validate is reported and ignored, and the server keeps
+# running on the last good version. Each key is tagged:
+#
+#   [live]      takes effect within seconds of saving
+#   [restart]   saved now, takes effect when the server restarts
+#   [scripts]   read by docker/run.sh, not the server
+#
+# Where it is read from, first match wins:
+#
+#   ./config/config.yaml               a source checkout; also what every
+#                                      script in scripts/ and docker/ reads
+#   ~/.config/videotoslides/config.yaml   the app run from anywhere else
+#
+# If neither exists the server writes the second one, and a secret.key beside
+# it, on first run. `python -m app config init` writes both into ./config/ the
+# same way, and `python -m app config check` validates whichever is in use.
+#
+# Relative paths resolve against the project directory: the folder that holds
+# config/ (in a checkout, and /app in the container), or the folder holding
+# this file when it is not in a config/ folder (~/.config/videotoslides/).
+#
+# An unknown key is an error, not a silently ignored typo.
+
+app:
+  # Shown in the startup log. [restart]
+  name: "VideoToSlides"
+
+server:
+  # 127.0.0.1 answers only this machine, which is what a development run and
+  # a server behind a reverse proxy on the same host both want. Use 0.0.0.0
+  # to listen on every interface -- and then put TLS in front, because login
+  # links, cookies, and API keys all cross the wire. Ignored inside the
+  # container, which always listens on 0.0.0.0 (what is reachable from
+  # outside is docker.bind_address). [restart]
+  host: 127.0.0.1
+  # scaffold.py replaces 8000 with a random free port, different per project,
+  # so several projects can run on this machine at once. [restart]
+  port: 8000
+
+  # The address people open this at, e.g. https://app.example.com -- just the
+  # origin, no path. Login, invite and API-key links are printed with it.
+  # Empty means the links use http://host:port above (inside the container,
+  # docker.bind_address:docker.host_port), which is right on this machine
+  # and wrong behind a reverse proxy: the server cannot see what is in front.
+  # [live]
+  public_url: ""
+
+  # Where the database and app storage live. Empty means
+  # ~/.config/videotoslides/. Ignored inside the container, which always
+  # uses /app/data (mounted from docker.data_dir). [restart]
+  app_dir: ""
+
+  # Used when they exist; otherwise the copies that ship with the code. Empty
+  # language_file means <app_dir>/language.yaml if it exists, else
+  # language.yaml beside this file (config/language.yaml in a checkout).
+  # [restart]
+  static_dir: ./static
+  language_file: ""
+
+  # Encrypt every database record and every activity-log line with the key in
+  # secret.key. Session cookies are always encrypted with it. [restart]
+  encrypt_at_rest: true
+
+  # false ONLY for plain http://localhost. A Secure cookie is silently dropped
+  # over http, so login appears to succeed and then does nothing. Also turns
+  # HSTS on. [live]
+  secure_cookies: true
+  # Named per project: browsers share cookies across every port on a host,
+  # so two local projects both using "session" would log each other out.
+  # Changing it signs everyone out. [restart]
+  cookie_name: videotoslides_session
+
+  # Turn on when a reverse proxy you control is in front (the Docker setup
+  # assumes one), so the rate limiter sees each visitor's address instead of
+  # the proxy's. proxy_header is then believed only on connections from an
+  # address in trusted_proxies -- the address your proxy connects *from*, as
+  # this server sees it -- and read right to left, skipping trusted hops, so
+  # whatever a client wrote further left is ignored. trust_proxy without
+  # trusted_proxies is refused.
+  #
+  #   proxy on the same host, no Docker:    [127.0.0.1, "::1"]
+  #   proxy on the host, app in Docker:     [172.16.0.0/12] (the bridge
+  #                                         gateway; check with
+  #                                         `docker network inspect bridge`)
+  #
+  # This only holds if clients cannot reach this server except through the
+  # proxy. With a single-value header (X-Real-IP, CF-Connecting-IP) the proxy
+  # must also overwrite whatever the client sent rather than pass it on.
+  # [live]
+  trust_proxy: false
+  trusted_proxies: []
+  proxy_header: X-Forwarded-For
+
+  # The cap on an ordinary (JSON) request. Video upload chunks are the one
+  # exception and get their own limit from uploads.chunk_bytes.
+  body_limit_bytes: 1048576        # 1 MiB [restart]
+  # Per client address, per window. High because one page legitimately makes
+  # many requests: a review grid loads a thumbnail per slide, uploads go in
+  # chunks, and the job list polls while anything is running.
+  rate_limit_max: 1200             # [live]
+  rate_limit_window_seconds: 60    # [live]
+
+  # POST /mcp: the Model Context Protocol, so an agent (Claude Code, any MCP
+  # client that can send a header) can use this app with an API key, at that
+  # key's role. Only keys are accepted there, never a browser session. Needs
+  # auth.api_keys; false makes /mcp answer 404. [live]
+  mcp: true
+
+# How long a sign-in lasts, and a login link stays usable. [live]
+auth:
+  session_ttl_seconds: 1209600     # 14 days
+  login_token_ttl_seconds: 1800    # 30 minutes
+
+  # API keys let a script, a cron job, or another service call the API at the
+  # role of the account that owns them, never higher. false closes the surface
+  # completely: the Authorization header stops being believed, existing keys
+  # stop working (the rows survive), and the endpoints that mint keys 404.
+  # [live]
+  api_keys: true
+
+  # Lifetime of a new key when the request does not say. A key that never
+  # expires has to be asked for (expires_in_days: 0, or `--days 0`). [live]
+  api_key_ttl_seconds: 7776000     # 90 days
+
+# Video processing. An admin's value on the app's Settings screen wins over
+# these. Workers read them when they start, so a change affects the next job.
+# [live]
+jobs:
+  # Videos processed at the same time. Each one already uses every core while
+  # it scans, so more than 1-2 mostly makes them all finish later.
+  max_concurrent: 1
+  # Parallel ffmpeg decoders per video during the scan. 0 = CPU cores minus one.
+  scan_workers: 0
+  # Parallel ffmpeg frame grabs per video (more causes I/O contention).
+  extract_workers: 6
+  # The most CPU cores processing may keep busy, shared between the videos
+  # processed at once. 0 = no limit (the scan uses every core but one).
+  cpu_limit: 0
+  # YouTube videos downloaded ahead, while others are being processed, so
+  # processing never waits for a download. One downloads at a time; this is
+  # how many may be fetched or waiting on disk. 0 = download each video only
+  # when its processing starts.
+  downloads_ahead: 2
+  # Run processing at background priority, so the rest of the machine (the
+  # mouse, other apps) stays responsive. It still uses idle cores fully.
+  low_priority: true
+  # Keep the uploaded/downloaded video after its slides are extracted. Off
+  # saves the disk space; a failed job always keeps its video so it can be
+  # retried.
+  keep_source: false
+
+uploads:
+  # Largest single video accepted from the browser.
+  max_bytes: 21474836480           # 20 GiB [live]
+  # Uploads are sent in chunks of this size, each one its own request -- this
+  # is also the body limit on the chunk endpoint, and only there.
+  chunk_bytes: 33554432            # 32 MiB [restart]
+
+# [live]
+youtube:
+  # false removes the URL box and its endpoint.
+  enabled: true
+  # Highest video resolution downloaded. Slides are readable well below 4K,
+  # and the download is the slow part.
+  max_height: 1080
+  # Playlists and channels longer than this are cut off here.
+  max_playlist_items: 200
+
+# [live]
+google:
+  # OPTIONAL. Google Slides export works without any of this: each user links
+  # their own Google account with a small Apps Script bridge, following the
+  # steps on Account -> Google Slides (no Google Cloud project needed).
+  #
+  # Fill this in only to also offer one-click "Connect with Google sign-in",
+  # which needs a Google Cloud OAuth client. Setup, at
+  # https://console.cloud.google.com:
+  #   1. Create (or pick) a project; enable the "Google Drive API" for it.
+  #   2. Google Auth Platform -> Branding: an app name and support email.
+  #      Audience: External, then "Publish app". Only non-sensitive scopes
+  #      are requested, so Google needs no review -- and once published,
+  #      anyone can link their account. (Left in "Testing", only listed test
+  #      users can link, and their links expire after 7 days.)
+  #   3. Clients -> Create client -> "Web application", with redirect_url
+  #      below as an Authorized redirect URI. Download the client's JSON.
+  #   4. scripts/run.sh config google ~/Downloads/client_secret_....json
+  #      (fills in client_id and a client_secret line, and a running server
+  #      picks both up within seconds).
+  #
+  # The app asks only for the drive.file scope: it sees the files it creates
+  # and nothing else in the user's Drive.
+  client_id: ""
+  # The public address of /api/google/callback, exactly as registered with
+  # Google. Empty means http://localhost:<server.port>/api/google/callback,
+  # which is right for scripts/run.sh. Behind Docker (docker.host_port) or a reverse
+  # proxy, write the address the browser actually uses.
+  redirect_url: ""
+
+# The activity log: every request, every sign-in and admin action, and what
+# people do on the page (see static/js/track.js). Only the owner can read it,
+# on the Logs screen. It is written as one file per UTC day under
+# <app_dir>/logs/, each line encrypted when server.encrypt_at_rest is on.
+# Login links, keys, PINs and anything typed are never written. [live]
+logs:
+  enabled: true                    # [restart]
+  retention_days: 30               # days older than this are deleted
+  max_total_mb: 500                # past this the oldest days are recycled, never today
+  max_file_mb: 50                  # a day past this continues in a new part file
+  compress_after_days: 1           # finished days older than this are gzipped; 0 = never
+  static_assets: false             # also log /js, /css, /vendor files, slide images and job-list polling
+  ui_clicks: true                  # log every click; screen changes, submits and errors always are
+  echo: true                       # print a one-line summary of each request to stdout
+
+# [scripts] Read by docker/run.sh, which applies a change the next time it
+# runs. Edit these on the host: inside the container they are read-only.
+docker:
+  image: videotoslides
+  container: videotoslides
+
+  # The host side of the published port. 127.0.0.1 keeps it reachable only
+  # from this machine -- put nginx/Caddy/Traefik in front for TLS. The
+  # container side is server.port.
+  bind_address: 127.0.0.1
+  host_port: 8000
+
+  # Host directory mounted at /app/data: the database and app storage. This
+  # file and secret.key are mounted separately (secret.key read-only), so a
+  # backup of data_dir alone does not carry the key.
+  data_dir: ./data
+
+  restart: unless-stopped          # no | always | unless-stopped | on-failure[:N]
+
+  # Blast-radius limits. Raise them deliberately for real load.
+  # Video decoding is the heavy part: every scan runs one ffmpeg per core.
+  memory: 2g
+  cpus: "4"
+  pids_limit: 512
+  tmpfs_size: 64m                  # the only writable path besides data_dir

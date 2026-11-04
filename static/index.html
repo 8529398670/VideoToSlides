@@ -5,65 +5,155 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="color-scheme" content="light" />
   <title data-i18n="app.title">&nbsp;</title>
-  <link rel="stylesheet" href="/css/style.css" />
-  <!-- Loaded before the body so a saved dark-mode choice applies before the
-       first paint. Light is the default; dark only when picked. -->
+  <!-- Before the stylesheets paint, so a saved dark theme never flashes light. -->
   <script src="/js/theme.js"></script>
+  <!-- Bootstrap 5 and its icon font, vendored (see /vendor/README.md), then
+       this app's overrides on top. -->
+  <link rel="stylesheet" href="/vendor/bootstrap.min.css" />
+  <link rel="stylesheet" href="/vendor/bootstrap-icons.min.css" />
+  <link rel="stylesheet" href="/css/style.css" />
 </head>
 <body>
   <!--
     No text is hardcoded here. Every visible string carries a data-i18n key
-    that app/core/language.py loads from language.yaml at runtime, so the copy
+    that server/language resolves from language.yaml at runtime, so the copy
     can change (or be removed entirely) without editing this file.
+
+    data-i18n replaces an element's text, so wherever an icon sits next to a
+    label the key goes on an inner <span>, never on the element holding both.
   -->
-  <header class="app-header">
-    <a href="#" class="brand" id="brand-link" data-i18n-attr="title:header.home">
-      <h1 data-i18n="app.title"></h1>
-      <p class="muted" data-i18n="app.tagline"></p>
-    </a>
-    <!-- Icons only appear once signed in; settings only for admins. -->
-    <div class="header-actions" id="header-actions" hidden>
-      <button type="button" id="settings-button" class="icon-button" hidden
-              data-i18n-attr="title:header.settings,aria-label:header.settings">
-        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor"
-             stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="12" cy="12" r="3.2"/>
-          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
-        </svg>
+  <nav class="navbar app-navbar border-bottom sticky-top">
+    <div class="container-fluid gap-2">
+      <!-- The menu button, left, beside the sidebar it controls: on a phone it
+           slides the sidebar in, on a wide screen it collapses and expands it
+           (remembered in this browser). See Nav.toggleSidebar. -->
+      <button id="sidebar-toggle" class="btn btn-link app-icon-button" type="button"
+              aria-controls="sidebar" data-i18n-attr="aria-label:nav.menu,title:nav.menu" hidden>
+        <i class="bi bi-list" aria-hidden="true"></i>
       </button>
-      <button type="button" id="profile-button" class="icon-button"
-              data-i18n-attr="title:header.profile,aria-label:header.profile">
-        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor"
-             stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="12" cy="8" r="4"/>
-          <path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/>
-        </svg>
-      </button>
+      <!-- The app's name is the way home, from any screen. -->
+      <a href="/" class="navbar-brand fw-semibold me-auto" data-i18n="app.title"></a>
+      <span class="navbar-text small d-none d-md-inline" data-i18n="app.tagline"></span>
+      <div id="app-nav" class="d-flex align-items-center gap-2" hidden>
+        <!-- The app's own top-level links go here. Your account is in the
+             sidebar, not up here. -->
+      </div>
     </div>
-  </header>
+  </nav>
 
-  <main hidden id="main">
-    <section id="signed-out" class="card" hidden>
-      <h2 data-i18n="signed_out.heading"></h2>
-      <p data-i18n="signed_out.body"></p>
-      <p id="invalid-link" class="notice notice-warn" data-i18n="signed_out.invalid_link" hidden></p>
-    </section>
+  <div class="app-shell">
+    <!--
+      Every signed-in screen is one entry here and one data-view section in
+      <main>. nav.js shows the one the URL hash names, and hides an entry
+      whose section the app left hidden (admin-only, switched off, ...).
+      offcanvas-lg: a slide-in panel on a phone, a fixed column from lg up.
+    -->
+    <aside id="sidebar" class="offcanvas-lg offcanvas-start app-sidebar" tabindex="-1" aria-labelledby="sidebar-title" hidden>
+      <div class="offcanvas-header border-bottom">
+        <h2 class="offcanvas-title h5" id="sidebar-title" data-i18n="app.title"></h2>
+        <button type="button" class="btn-close" data-bs-dismiss="offcanvas" data-bs-target="#sidebar"
+                data-i18n-attr="aria-label:nav.close"></button>
+      </div>
+      <div class="offcanvas-body">
+        <nav id="sidebar-nav" class="nav nav-pills flex-column w-100 gap-1">
+          <a class="nav-link" href="#convert" data-nav="convert"><i class="bi bi-collection-play" aria-hidden="true"></i><span data-i18n="nav.convert"></span></a>
+          <!-- Its second line names who is signed in (App.labelAccount). -->
+          <a class="nav-link" href="#account" data-nav="account"><i class="bi bi-person-circle" aria-hidden="true"></i><span class="nav-link-text"><span data-i18n="nav.account"></span><span id="sidebar-user" class="nav-link-sub"></span></span></a>
+          <a class="nav-link" href="#appearance" data-nav="appearance"><i class="bi bi-palette" aria-hidden="true"></i><span data-i18n="nav.appearance"></span></a>
+          <a class="nav-link" href="#google" data-nav="google"><i class="bi bi-easel" aria-hidden="true"></i><span data-i18n="nav.google"></span></a>
+          <a class="nav-link" href="#pin" data-nav="pin"><i class="bi bi-key" aria-hidden="true"></i><span data-i18n="nav.pin"></span></a>
+          <a class="nav-link" href="#api-keys" data-nav="api-keys"><i class="bi bi-code-square" aria-hidden="true"></i><span data-i18n="nav.api_keys"></span></a>
 
-    <!-- What a login link opens. Nothing is redeemed until the button is
-         pressed -- see renderLoginConfirm in app.js. -->
-    <section id="login-confirm" class="card" hidden>
-      <h2 data-i18n="login_confirm.heading"></h2>
-      <p data-i18n="login_confirm.body"></p>
-      <p id="login-switch-warning" class="notice notice-warn" hidden></p>
-      <button id="login-confirm-button" data-i18n="login_confirm.button"></button>
-    </section>
+          <div id="sidebar-admin" class="sidebar-group" hidden>
+            <h3 class="sidebar-heading" data-i18n="nav.admin_heading"></h3>
+            <a class="nav-link" href="#users" data-nav="users"><i class="bi bi-people" aria-hidden="true"></i><span data-i18n="nav.users"></span></a>
+            <a class="nav-link" href="#invite-links" data-nav="invite-links"><i class="bi bi-link-45deg" aria-hidden="true"></i><span data-i18n="nav.invite_links"></span></a>
+            <a class="nav-link" href="#all-keys" data-nav="all-keys"><i class="bi bi-shield-lock" aria-hidden="true"></i><span data-i18n="nav.all_keys"></span></a>
+            <a class="nav-link" href="#app-settings" data-nav="app-settings"><i class="bi bi-gear" aria-hidden="true"></i><span data-i18n="nav.app_settings"></span></a>
+            <a class="nav-link" href="#logs" data-nav="logs"><i class="bi bi-journal-text" aria-hidden="true"></i><span data-i18n="nav.logs"></span></a>
+            <a class="nav-link" href="#settings" data-nav="settings"><i class="bi bi-sliders" aria-hidden="true"></i><span data-i18n="nav.settings"></span></a>
+          </div>
+        </nav>
+      </div>
+    </aside>
 
-    <section id="signed-in" hidden>
+    <main hidden id="main" class="app-main">
+      <p id="error-banner" class="alert alert-danger" role="alert" hidden></p>
 
-      <!-- ================= Convert: get videos in, follow the jobs ======= -->
-      <div id="view-convert" class="view">
-        <div class="card" id="add-card">
-          <h2 data-i18n="convert.heading"></h2>
+      <section id="signed-out" class="card" hidden>
+        <div class="card-body">
+          <h2 class="h4 card-title" data-i18n="signed_out.heading"></h2>
+          <p data-i18n="signed_out.body"></p>
+          <p id="invalid-link" class="alert alert-warning mb-0" data-i18n="signed_out.invalid_link" hidden></p>
+        </div>
+      </section>
+
+      <!-- What a login link opens. Nothing is redeemed until the button is
+           pressed -- see renderLoginConfirm in app.js. -->
+      <section id="login-confirm" class="card" hidden>
+        <div class="card-body">
+          <h2 class="h4 card-title" data-i18n="login_confirm.heading"></h2>
+          <p data-i18n="login_confirm.body"></p>
+          <p id="login-switch-warning" class="alert alert-warning" hidden></p>
+          <button id="login-confirm-button" class="btn btn-primary" data-i18n="login_confirm.button"></button>
+        </div>
+      </section>
+
+      <!-- What an invite link opens: type a name, then either pick yourself
+           from "did you mean" or join as someone new. See join.js. -->
+      <section id="join" class="card" hidden>
+        <div class="card-body">
+          <h2 id="join-heading" class="h4 card-title"></h2>
+          <p id="join-invalid" class="alert alert-warning" data-i18n="join.invalid" hidden></p>
+          <p id="join-switch-warning" class="alert alert-warning" hidden></p>
+
+          <div id="join-name-step" hidden>
+            <p data-i18n="join.body"></p>
+            <form id="join-name-form" class="row g-3 align-items-end" autocomplete="off">
+              <div class="col-md">
+                <label for="join-name" class="form-label" data-i18n="join.name_label"></label>
+                <input id="join-name" class="form-control" name="display_name" maxlength="80" required
+                       data-i18n-attr="placeholder:join.name_placeholder" />
+              </div>
+              <div class="col-md-auto">
+                <button type="submit" class="btn btn-primary" data-i18n="join.continue_button"></button>
+              </div>
+            </form>
+          </div>
+
+          <div id="join-choose" hidden>
+            <p id="join-choose-heading"></p>
+            <div id="join-matches" class="list-group mb-3"></div>
+            <p id="join-full" class="text-body-secondary" data-i18n="join.full" hidden></p>
+            <div class="row-actions">
+              <button id="join-create-button" class="btn btn-primary"></button>
+              <button id="join-back-button" class="btn btn-outline-secondary" data-i18n="join.back_button"></button>
+            </div>
+          </div>
+
+          <div id="join-pin-step" hidden>
+            <p id="join-pin-prompt"></p>
+            <form id="join-pin-form" autocomplete="off">
+              <div class="mb-3">
+                <label for="join-pin" class="form-label" data-i18n="join.pin_label"></label>
+                <input id="join-pin" class="form-control" name="pin" type="password" inputmode="numeric" maxlength="8" required />
+              </div>
+              <div class="row-actions">
+                <button type="submit" class="btn btn-primary" data-i18n="join.pin_button"></button>
+                <button type="button" id="join-pin-back-button" class="btn btn-outline-secondary" data-i18n="join.back_button"></button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <section id="signed-in" hidden>
+        <!-- Videos: get them in, follow the jobs. The first screen everyone sees.
+             Two cards in one screen, so .view is not a card itself here. -->
+        <section class="view view-stack" data-view="convert" id="convert-panel">
+          <div class="card" id="add-card">
+            <div class="card-body">
+          <h2 class="h4 card-title" data-i18n="convert.heading"></h2>
 
           <!-- Drop files or whole folders. The two buttons are the same thing
                for people who would rather browse (and for touch screens,
@@ -71,250 +161,421 @@
           <div id="drop-zone" class="drop-zone" tabindex="0" role="button"
                data-i18n-attr="aria-label:convert.drop_title">
             <p class="drop-title" data-i18n="convert.drop_title"></p>
-            <p class="muted" data-i18n="convert.drop_hint"></p>
+            <p class="text-body-secondary" data-i18n="convert.drop_hint"></p>
             <div class="drop-actions">
-              <button type="button" id="pick-files" data-i18n="convert.pick_files"></button>
-              <button type="button" id="pick-folder" class="secondary" data-i18n="convert.pick_folder"></button>
+              <button class="btn btn-primary" type="button" id="pick-files" data-i18n="convert.pick_files"></button>
+              <button type="button" id="pick-folder" class="btn btn-outline-secondary" data-i18n="convert.pick_folder"></button>
             </div>
             <input type="file" id="file-input" multiple hidden />
             <input type="file" id="folder-input" multiple webkitdirectory hidden />
           </div>
-          <p id="skipped-notice" class="notice notice-warn" hidden></p>
+          <p id="skipped-notice" class="alert alert-warning" hidden></p>
           <ul id="upload-list" class="upload-list"></ul>
 
           <form id="youtube-form" class="youtube-form" autocomplete="off" hidden>
-            <div class="field">
-              <label for="youtube-url" data-i18n="convert.youtube_label"></label>
-              <input id="youtube-url" name="url" type="url" inputmode="url" required
+            <div class="mb-3">
+              <label class="form-label" for="youtube-url" data-i18n="convert.youtube_label"></label>
+              <input class="form-control" id="youtube-url" name="url" type="url" inputmode="url" required
                      data-i18n-attr="placeholder:convert.youtube_placeholder" />
             </div>
-            <button type="submit" id="youtube-submit" data-i18n="convert.youtube_button"></button>
+            <button class="btn btn-primary" type="submit" id="youtube-submit" data-i18n="convert.youtube_button"></button>
           </form>
-          <p id="youtube-hint" class="muted small-text" data-i18n="convert.youtube_hint" hidden></p>
-          <p id="youtube-added" class="notice notice-ok" hidden></p>
-        </div>
-
-        <div class="card" id="jobs-card">
-          <h2 data-i18n="jobs.heading"></h2>
-          <p id="jobs-empty" class="muted" data-i18n="jobs.empty" hidden></p>
-          <div id="jobs-list" class="jobs-list"></div>
-        </div>
-      </div>
-
-      <!-- ================= Account: the template's screens + Google ====== -->
-      <div id="view-account" class="view" hidden>
-        <div class="card">
-          <h2 data-i18n="account.heading"></h2>
-          <form id="rename-form" autocomplete="off">
-            <div class="field">
-              <label for="display-name" data-i18n="account.display_name_label"></label>
-              <input id="display-name" name="display_name" maxlength="80" required
-                     data-i18n-attr="placeholder:account.display_name_placeholder" />
+          <p id="youtube-hint" class="text-body-secondary small" data-i18n="convert.youtube_hint" hidden></p>
+          <p id="youtube-added" class="alert alert-success" hidden></p>
             </div>
-            <button type="submit" data-i18n="account.save_button"></button>
-          </form>
-          <p id="rename-saved" class="notice notice-ok" data-i18n="account.saved_notice" hidden></p>
-          <button id="logout-button" class="secondary" data-i18n="account.logout_button"></button>
-        </div>
-
-        <!-- Appearance: light by default; dark only when picked here, and
-             remembered in this browser. See theme.js. -->
-        <div class="card">
-          <h2 data-i18n="profile.appearance"></h2>
-          <div class="appearance-row">
-            <span class="muted" data-i18n="profile.theme_label"></span>
-            <button type="button" id="theme-toggle" class="secondary small"></button>
           </div>
-        </div>
+          <div class="card" id="jobs-card">
+            <div class="card-body">
+              <h2 class="h4 card-title" data-i18n="jobs.heading"></h2>
+              <p id="jobs-empty" class="text-body-secondary" data-i18n="jobs.empty" hidden></p>
+              <div id="jobs-list" class="jobs-list"></div>
+            </div>
+          </div>
+        </section>
 
-        <!-- Google Slides export: each person connects their own Google
-             account. Needs the server's Google Cloud OAuth client, which an
-             admin sets in Settings. See google.js. -->
-        <div class="card" id="google-panel" hidden>
-          <h2 data-i18n="google.heading"></h2>
-          <p class="muted" data-i18n="google.description"></p>
-          <p id="google-result" class="notice" hidden></p>
+        <section class="card view" data-view="account" id="account-panel">
+          <div class="card-body">
+            <h2 class="h4 card-title" data-i18n="account.heading"></h2>
+            <form id="rename-form" class="row g-3 align-items-end" autocomplete="off">
+              <div class="col-md">
+                <label for="display-name" class="form-label" data-i18n="account.display_name_label"></label>
+                <input id="display-name" class="form-control" name="display_name" maxlength="80" required
+                       data-i18n-attr="placeholder:account.display_name_placeholder" />
+              </div>
+              <div class="col-md-auto">
+                <button type="submit" class="btn btn-primary" data-i18n="account.save_button"></button>
+              </div>
+            </form>
+
+            <hr />
+
+            <!-- A login link for your own account, to sign in on another device.
+                 Any signed-in user may mint one; see Api.createMyLoginLink. -->
+            <h3 class="h6" data-i18n="account.device_heading"></h3>
+            <p class="text-body-secondary" data-i18n="account.device_description"></p>
+            <button id="my-link-button" class="btn btn-outline-secondary" data-i18n="account.device_button"></button>
+            <div id="my-link-box" class="alert alert-info mt-3" hidden>
+              <p class="mb-2" data-i18n="account.device_link_notice"></p>
+              <div class="link-box">
+                <code id="my-link-value"></code>
+                <button id="my-link-copy-button" class="btn btn-sm btn-outline-secondary" data-i18n="account.copy_button"></button>
+              </div>
+            </div>
+
+            <hr />
+
+            <button id="logout-button" class="btn btn-outline-danger" data-i18n="account.logout_button"></button>
+          </div>
+        </section>
+
+        <!-- Light, dark, or a ready-made theme; kept in this browser. See
+             theme.js. -->
+        <section class="card view" data-view="appearance" id="appearance">
+          <div class="card-body">
+            <h2 class="h4 card-title" data-i18n="theme.heading"></h2>
+            <p class="text-body-secondary" data-i18n="theme.description"></p>
+            <div id="theme-picker" class="theme-picker"></div>
+          </div>
+        </section>
+
+        <!-- Google Slides export: each person connects their own Google account.
+             See google.js, which un-hides this when the server offers it. -->
+        <section class="card view" data-view="google" id="google-panel" hidden>
+          <div class="card-body">
+          <h2 class="h4 card-title" data-i18n="google.heading"></h2>
+          <p class="text-body-secondary" data-i18n="google.description"></p>
+          <p id="google-result" class="" hidden></p>
           <p id="google-status"></p>
-          <p id="google-unconfigured" class="notice notice-warn" hidden></p>
-          <div class="button-row">
-            <button type="button" id="google-connect" data-i18n="google.connect_button" hidden></button>
-            <button type="button" id="google-disconnect" class="secondary" data-i18n="google.disconnect_button" hidden></button>
-            <button type="button" id="google-setup" class="secondary" data-i18n="google.setup_button" hidden></button>
+          <p id="google-unconfigured" class="alert alert-warning" hidden></p>
+          <div class="row-actions">
+            <button class="btn btn-primary" type="button" id="google-connect" data-i18n="google.connect_button" hidden></button>
+            <button type="button" id="google-disconnect" class="btn btn-outline-secondary" data-i18n="google.disconnect_button" hidden></button>
+            <button type="button" id="google-setup" class="btn btn-outline-secondary" data-i18n="google.setup_button" hidden></button>
           </div>
-        </div>
+          </div>
+        </section>
+
+        <!-- Only for non-admin accounts; see pin.js. -->
+        <section class="card view" data-view="pin" id="pin-panel" hidden>
+          <div class="card-body">
+            <h2 class="h4 card-title" data-i18n="pin.heading"></h2>
+            <p class="text-body-secondary" data-i18n="pin.description"></p>
+            <p><span id="pin-status" class="badge text-bg-secondary"></span></p>
+            <form id="pin-form" autocomplete="off">
+              <div class="mb-3">
+                <label for="pin-value" class="form-label" data-i18n="pin.label"></label>
+                <input id="pin-value" class="form-control" name="pin" type="password" inputmode="numeric" minlength="4" maxlength="8"
+                       pattern="[0-9]{4,8}" required data-i18n-attr="placeholder:pin.placeholder" />
+              </div>
+              <div class="row-actions">
+                <button type="submit" class="btn btn-primary" data-i18n="pin.save_button"></button>
+                <button type="button" id="pin-clear-button" class="btn btn-outline-danger" data-i18n="pin.clear_button" hidden></button>
+              </div>
+            </form>
+          </div>
+        </section>
 
         <!--
           API keys: the non-browser way in, for every signed-in user. The role
           select is revealed only for an admin (see keys.js) because a key can
           never carry more permission than the account that owns it.
         -->
-        <div class="card" id="api-keys-panel" hidden>
-          <h2 data-i18n="api_keys.heading"></h2>
-          <p class="muted" data-i18n="api_keys.description"></p>
+        <section class="card view" data-view="api-keys" id="api-keys-panel" hidden>
+          <div class="card-body">
+            <h2 class="h4 card-title" data-i18n="api_keys.heading"></h2>
+            <p class="text-body-secondary" data-i18n="api_keys.description"></p>
 
-          <form id="create-key-form" autocomplete="off">
-            <div class="field">
-              <label for="key-name" data-i18n="api_keys.name_label"></label>
-              <input id="key-name" name="name" maxlength="80" required
-                     data-i18n-attr="placeholder:api_keys.name_placeholder" />
-            </div>
-            <div class="field" id="key-role-field" hidden>
-              <label for="key-role" data-i18n="api_keys.role_label"></label>
-              <select id="key-role" name="role">
-                <option value="user" data-i18n="api_keys.role_user"></option>
-                <option value="admin" data-i18n="api_keys.role_admin"></option>
-              </select>
-            </div>
-            <div class="field">
-              <label for="key-days" data-i18n="api_keys.days_label"></label>
-              <input id="key-days" name="expires_in_days" type="number" min="0" max="3650" inputmode="numeric"
-                     data-i18n-attr="placeholder:api_keys.days_placeholder" />
-            </div>
-            <button type="submit" data-i18n="api_keys.create_button"></button>
-          </form>
+            <form id="create-key-form" class="row g-3 align-items-end" autocomplete="off">
+              <div class="col-md">
+                <label for="key-name" class="form-label" data-i18n="api_keys.name_label"></label>
+                <input id="key-name" class="form-control" name="name" maxlength="80" required
+                       data-i18n-attr="placeholder:api_keys.name_placeholder" />
+              </div>
+              <div class="col-md" id="key-role-field" hidden>
+                <label for="key-role" class="form-label" data-i18n="api_keys.role_label"></label>
+                <select id="key-role" class="form-select" name="role">
+                  <option value="user" data-i18n="api_keys.role_user"></option>
+                  <option value="admin" data-i18n="api_keys.role_admin"></option>
+                </select>
+              </div>
+              <div class="col-md">
+                <label for="key-days" class="form-label" data-i18n="api_keys.days_label"></label>
+                <input id="key-days" class="form-control" name="expires_in_days" type="number" min="0" max="3650" inputmode="numeric"
+                       data-i18n-attr="placeholder:api_keys.days_placeholder" />
+              </div>
+              <div class="col-md-auto">
+                <button type="submit" class="btn btn-primary" data-i18n="api_keys.create_button"></button>
+              </div>
+            </form>
 
-          <div id="key-secret-box" class="notice notice-link" hidden>
-            <p data-i18n="api_keys.secret_notice"></p>
-            <code id="key-secret-value"></code>
-            <button id="copy-key-button" class="secondary" data-i18n="api_keys.copy_button"></button>
-            <span id="key-copied-notice" class="muted" data-i18n="api_keys.copied_notice" hidden></span>
+            <div id="key-secret-box" class="alert alert-info mt-3" hidden>
+              <p class="mb-2" data-i18n="api_keys.secret_notice"></p>
+              <div class="link-box">
+                <code id="key-secret-value"></code>
+                <button id="copy-key-button" class="btn btn-sm btn-outline-secondary" data-i18n="api_keys.copy_button"></button>
+              </div>
+            </div>
+
+            <div class="table-responsive mt-4">
+              <table id="keys-table" class="table table-hover align-middle">
+                <thead>
+                  <tr>
+                    <th data-i18n="api_keys.table_name"></th>
+                    <th data-i18n="api_keys.table_role"></th>
+                    <th data-i18n="api_keys.table_status"></th>
+                    <th data-i18n="api_keys.table_last_used"></th>
+                    <th data-i18n="api_keys.table_expires"></th>
+                    <th data-i18n="api_keys.table_actions"></th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
           </div>
+        </section>
 
-          <div class="table-scroll">
-            <table id="keys-table">
-              <thead>
-                <tr>
-                  <th data-i18n="api_keys.table_name"></th>
-                  <th data-i18n="api_keys.table_role"></th>
-                  <th data-i18n="api_keys.table_status"></th>
-                  <th data-i18n="api_keys.table_last_used"></th>
-                  <th data-i18n="api_keys.table_expires"></th>
-                  <th data-i18n="api_keys.table_actions"></th>
-                </tr>
-              </thead>
-              <tbody></tbody>
-            </table>
-          </div>
-        </div>
+        <section class="card view" data-view="users" id="admin-panel" hidden>
+          <div class="card-body">
+            <h2 class="h4 card-title" data-i18n="admin.heading"></h2>
+            <p class="text-body-secondary" data-i18n="admin.description"></p>
 
-        <div class="card" id="admin-panel" hidden>
-          <h2 data-i18n="admin.heading"></h2>
-          <p class="muted" data-i18n="admin.description"></p>
+            <form id="create-user-form" class="row g-3 align-items-end" autocomplete="off">
+              <div class="col-md">
+                <label for="new-name" class="form-label" data-i18n="admin.new_name_label"></label>
+                <input id="new-name" class="form-control" name="display_name" maxlength="80" required
+                       data-i18n-attr="placeholder:admin.new_name_placeholder" />
+              </div>
+              <div class="col-md">
+                <label for="new-role" class="form-label" data-i18n="admin.new_role_label"></label>
+                <select id="new-role" class="form-select" name="role">
+                  <option value="user" data-i18n="admin.role_user"></option>
+                  <option value="admin" data-i18n="admin.role_admin"></option>
+                </select>
+              </div>
+              <div class="col-md-auto">
+                <button type="submit" class="btn btn-primary" data-i18n="admin.create_button"></button>
+              </div>
+            </form>
 
-          <form id="create-user-form" autocomplete="off">
-            <div class="field">
-              <label for="new-name" data-i18n="admin.new_name_label"></label>
-              <input id="new-name" name="display_name" maxlength="80" required
-                     data-i18n-attr="placeholder:admin.new_name_placeholder" />
+            <div id="login-link-box" class="alert alert-info mt-3" hidden>
+              <p class="mb-2" data-i18n="admin.link_notice"></p>
+              <div class="link-box">
+                <code id="login-link-value"></code>
+                <button id="copy-link-button" class="btn btn-sm btn-outline-secondary" data-i18n="admin.copy_button"></button>
+              </div>
             </div>
-            <div class="field">
-              <label for="new-role" data-i18n="admin.new_role_label"></label>
-              <select id="new-role" name="role">
-                <option value="user" data-i18n="admin.role_user"></option>
-                <option value="admin" data-i18n="admin.role_admin"></option>
-              </select>
+
+            <div class="table-responsive mt-4">
+              <table id="users-table" class="table table-hover align-middle">
+                <thead>
+                  <tr>
+                    <th data-i18n="admin.table_name"></th>
+                    <th data-i18n="admin.table_role"></th>
+                    <th data-i18n="admin.table_status"></th>
+                    <th data-i18n="admin.table_actions"></th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
             </div>
-            <button type="submit" data-i18n="admin.create_button"></button>
-          </form>
-
-          <div id="login-link-box" class="notice notice-link" hidden>
-            <p data-i18n="admin.link_notice"></p>
-            <code id="login-link-value"></code>
-            <button id="copy-link-button" class="secondary" data-i18n="admin.copy_button"></button>
-            <span id="copied-notice" class="muted" data-i18n="admin.copied_notice" hidden></span>
           </div>
+        </section>
 
-          <div class="table-scroll">
-            <table id="users-table">
-              <thead>
-                <tr>
-                  <th data-i18n="admin.table_name"></th>
-                  <th data-i18n="admin.table_role"></th>
-                  <th data-i18n="admin.table_status"></th>
-                  <th data-i18n="admin.table_actions"></th>
-                </tr>
-              </thead>
-              <tbody></tbody>
-            </table>
+        <!-- One link a whole group can join through; see invites.js. -->
+        <section class="card view" data-view="invite-links" id="invite-links-panel" hidden>
+          <div class="card-body">
+            <h2 class="h4 card-title" data-i18n="invite_links.heading"></h2>
+            <p class="text-body-secondary" data-i18n="invite_links.description"></p>
+
+            <form id="create-invite-form" class="row g-3 align-items-end" autocomplete="off">
+              <div class="col-md">
+                <label for="invite-label" class="form-label" data-i18n="invite_links.label_label"></label>
+                <input id="invite-label" class="form-control" name="label" maxlength="80" required
+                       data-i18n-attr="placeholder:invite_links.label_placeholder" />
+              </div>
+              <div class="col-6 col-md">
+                <label for="invite-uses" class="form-label" data-i18n="invite_links.uses_label"></label>
+                <input id="invite-uses" class="form-control" name="max_uses" type="number" min="1" max="1000" value="10" required inputmode="numeric" />
+              </div>
+              <div class="col-6 col-md">
+                <label for="invite-days" class="form-label" data-i18n="invite_links.days_label"></label>
+                <input id="invite-days" class="form-control" name="days" type="number" min="1" max="365" value="30" required inputmode="numeric" />
+              </div>
+              <div class="col-md-auto">
+                <button type="submit" class="btn btn-primary" data-i18n="invite_links.create_button"></button>
+              </div>
+            </form>
+
+            <div id="invite-link-box" class="alert alert-info mt-3" hidden>
+              <p class="mb-2" data-i18n="invite_links.link_notice"></p>
+              <div class="link-box">
+                <code id="invite-link-value"></code>
+                <button id="copy-invite-button" class="btn btn-sm btn-outline-secondary" data-i18n="invite_links.copy_button"></button>
+              </div>
+            </div>
+
+            <div class="table-responsive mt-4">
+              <table id="invite-links-table" class="table table-hover align-middle">
+                <thead>
+                  <tr>
+                    <th data-i18n="invite_links.table_label"></th>
+                    <th data-i18n="invite_links.table_joined"></th>
+                    <th data-i18n="invite_links.table_status"></th>
+                    <th data-i18n="invite_links.table_expires"></th>
+                    <th data-i18n="invite_links.table_actions"></th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
           </div>
-        </div>
+        </section>
 
         <!-- Every key in the app, whoever owns it: the admin answer to "what
              has standing access", and where a lost laptop's key gets killed. -->
-        <div class="card" id="admin-keys-panel" hidden>
-          <h2 data-i18n="admin_keys.heading"></h2>
-          <p class="muted" data-i18n="admin_keys.description"></p>
+        <section class="card view" data-view="all-keys" id="admin-keys-panel" hidden>
+          <div class="card-body">
+            <h2 class="h4 card-title" data-i18n="admin_keys.heading"></h2>
+            <p class="text-body-secondary" data-i18n="admin_keys.description"></p>
 
-          <div class="table-scroll">
-            <table id="admin-keys-table">
-              <thead>
-                <tr>
-                  <th data-i18n="admin_keys.table_owner"></th>
-                  <th data-i18n="api_keys.table_name"></th>
-                  <th data-i18n="api_keys.table_role"></th>
-                  <th data-i18n="api_keys.table_status"></th>
-                  <th data-i18n="api_keys.table_last_used"></th>
-                  <th data-i18n="api_keys.table_actions"></th>
-                </tr>
-              </thead>
-              <tbody></tbody>
-            </table>
+            <div class="table-responsive">
+              <table id="admin-keys-table" class="table table-hover align-middle">
+                <thead>
+                  <tr>
+                    <th data-i18n="admin_keys.table_owner"></th>
+                    <th data-i18n="api_keys.table_name"></th>
+                    <th data-i18n="api_keys.table_role"></th>
+                    <th data-i18n="api_keys.table_status"></th>
+                    <th data-i18n="api_keys.table_last_used"></th>
+                    <th data-i18n="api_keys.table_actions"></th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
           </div>
-        </div>
-      </div>
-      <!-- ================= Settings: admins only. See settings.js. ======== -->
-      <div id="view-settings" class="view" hidden>
-        <div class="card">
-          <h2 data-i18n="settings.heading"></h2>
-          <p class="muted" data-i18n="settings.description"></p>
-        </div>
-        <form id="settings-form" class="settings-form" autocomplete="off" novalidate>
-          <div id="settings-groups"></div>
-          <div class="settings-bar">
-            <span id="settings-status" class="muted small-text"></span>
-            <button type="button" id="settings-discard" class="secondary" data-i18n="settings.discard_button"></button>
-            <button type="submit" id="settings-save" data-i18n="settings.save_button"></button>
+        </section>
+
+        <!-- The app's settings, for any admin: processing, the Google client and
+             slide detection. Stored in the database. See app_settings.js. -->
+        <section class="view view-stack" data-view="app-settings" id="app-settings-panel" hidden>
+          <div class="card">
+            <div class="card-body">
+              <h2 class="h4 card-title" data-i18n="app_settings.heading"></h2>
+              <p class="text-body-secondary mb-0" data-i18n="app_settings.description"></p>
+            </div>
           </div>
-        </form>
+          <form id="app-settings-form" class="app-settings-form" autocomplete="off" novalidate>
+            <div id="app-settings-groups" class="view-stack"></div>
+            <div class="app-settings-bar">
+              <span id="app-settings-status" class="small text-body-secondary"></span>
+              <button type="button" id="app-settings-discard" class="btn btn-outline-secondary" data-i18n="app_settings.discard_button"></button>
+              <button type="submit" id="app-settings-save" class="btn btn-primary" data-i18n="app_settings.save_button"></button>
+            </div>
+          </form>
+        </section>
+
+        <!-- The activity log, owner only; see logs.js. data-no-track keeps
+             reading the log from writing to it (track.js). -->
+        <section class="card view" data-view="logs" id="logs-panel" data-no-track hidden>
+          <div class="card-body">
+            <h2 class="h4 card-title" data-i18n="logs.heading"></h2>
+            <p class="text-body-secondary" data-i18n="logs.description"></p>
+
+            <form id="logs-search-form" class="row g-2 align-items-end" role="search" autocomplete="off">
+              <div class="col-md">
+                <label for="logs-query" class="form-label" data-i18n="logs.search_label"></label>
+                <input id="logs-query" class="form-control" type="search" name="q" maxlength="200"
+                       data-i18n-attr="placeholder:logs.search_placeholder" />
+              </div>
+              <div class="col-md-auto row-actions">
+                <button type="button" id="logs-live" class="btn btn-outline-secondary" aria-pressed="false">
+                  <i class="bi bi-broadcast" aria-hidden="true"></i> <span data-i18n="logs.live_button"></span>
+                </button>
+                <button type="button" id="logs-prune" class="btn btn-outline-secondary" data-i18n="logs.prune_button"></button>
+              </div>
+            </form>
+            <p class="form-text" data-i18n="logs.search_help"></p>
+            <div id="logs-kinds" class="row-actions mb-3" role="group" data-i18n-attr="aria-label:logs.kinds_label"></div>
+            <p id="logs-settings" class="small text-body-secondary"></p>
+            <p id="logs-empty" class="text-body-secondary" hidden></p>
+            <div id="logs-days" class="log-days"></div>
+          </div>
+        </section>
+
+        <!-- Owner only: config.yaml, one field per setting. See js/settings.js. -->
+        <section class="card view" data-view="settings" id="settings-panel" hidden>
+          <div class="card-body">
+            <h2 class="h4 card-title" data-i18n="settings.heading"></h2>
+            <p class="text-body-secondary" data-i18n="settings.description"></p>
+            <p class="small text-body-secondary mb-1"><code id="settings-file"></code></p>
+            <p id="settings-secret" class="small text-body-secondary"></p>
+
+            <div id="settings-invalid" class="alert alert-danger settings-help" role="alert" hidden></div>
+            <div id="settings-stale" class="alert alert-warning" role="alert" data-i18n="settings.stale" hidden></div>
+            <div id="settings-read-only" class="alert alert-secondary" role="status" data-i18n="settings.read_only" hidden></div>
+
+            <form id="settings-form" autocomplete="off" novalidate>
+              <div id="settings-sections"></div>
+              <div id="settings-problems" class="alert alert-danger settings-help" role="alert" hidden></div>
+              <div id="settings-changed" class="alert alert-warning d-flex align-items-center gap-2" role="alert" hidden>
+                <span class="me-auto" data-i18n="settings.changed_on_disk"></span>
+              </div>
+              <div class="settings-actions row-actions">
+                <button type="submit" id="settings-save" class="btn btn-primary" data-i18n="settings.save_button" disabled></button>
+                <button type="button" id="settings-reload" class="btn btn-outline-secondary" data-i18n="settings.reload_button"></button>
+                <span id="settings-unsaved" class="small text-body-secondary"></span>
+              </div>
+            </form>
+          </div>
+        </section>
+      </section>
+    </main>
+  </div>
+
+  <!-- "Saved.", "Copied.", "API key deleted · Undo": see Dom.toast. -->
+  <div class="toast-container position-fixed bottom-0 end-0 p-3">
+    <div id="toast" class="toast border-0" role="status" aria-live="polite" aria-atomic="true">
+      <div id="toast-body" class="toast-body d-flex align-items-center gap-2">
+        <span id="toast-text" class="me-auto"></span>
+        <button id="toast-action" type="button" class="btn btn-sm btn-light" hidden></button>
       </div>
-    </section>
+    </div>
+  </div>
 
-    <p id="error-banner" class="notice notice-error" role="alert" hidden></p>
-  </main>
-
-  <!-- The prompt that appears when a video finishes: make a PowerPoint,
+<!-- The prompt that appears when a video finishes: make a PowerPoint,
        a Google Slides deck, or both. See export.js. -->
   <dialog id="export-dialog" class="dialog">
     <form id="export-form" method="dialog">
       <h2 id="export-title"></h2>
-      <p id="export-summary" class="muted"></p>
+      <p id="export-summary" class="text-body-secondary"></p>
       <ul id="export-list" class="export-list"></ul>
       <fieldset class="choices">
         <legend data-i18n="export.choose"></legend>
         <label class="choice" id="export-gslides-row">
-          <input type="checkbox" id="export-gslides" />
+          <input class="form-check-input" type="checkbox" id="export-gslides" />
           <span data-i18n="export.gslides"></span>
         </label>
         <label class="choice choice-sub" id="export-replace-row" hidden>
-          <input type="checkbox" id="export-replace" />
+          <input class="form-check-input" type="checkbox" id="export-replace" />
           <span data-i18n="export.replace_label"></span>
         </label>
-        <p id="export-google-note" class="muted small-text" hidden></p>
-        <button type="button" id="export-setup" class="secondary small" data-i18n="export.setup_button" hidden></button>
+        <p id="export-google-note" class="text-body-secondary small" hidden></p>
+        <button type="button" id="export-setup" class="btn btn-sm btn-outline-secondary" data-i18n="export.setup_button" hidden></button>
         <label class="choice">
-          <input type="checkbox" id="export-pptx" />
+          <input class="form-check-input" type="checkbox" id="export-pptx" />
           <span data-i18n="export.pptx"></span>
         </label>
         <label class="choice">
-          <input type="checkbox" id="export-pdf" />
+          <input class="form-check-input" type="checkbox" id="export-pdf" />
           <span data-i18n="export.pdf"></span>
         </label>
       </fieldset>
-      <p id="export-error" class="notice notice-error" hidden></p>
+      <p id="export-error" class="alert alert-danger" hidden></p>
       <div class="dialog-actions">
-        <button type="button" id="export-review" class="secondary" data-i18n="export.review_button"></button>
-        <button type="button" id="export-later" class="secondary" data-i18n="export.later_button"></button>
-        <button type="submit" id="export-go" data-i18n="export.convert_button"></button>
+        <button type="button" id="export-review" class="btn btn-outline-secondary" data-i18n="export.review_button"></button>
+        <button type="button" id="export-later" class="btn btn-outline-secondary" data-i18n="export.later_button"></button>
+        <button class="btn btn-primary" type="submit" id="export-go" data-i18n="export.convert_button"></button>
       </div>
     </form>
   </dialog>
@@ -324,40 +585,40 @@
   <dialog id="combine-dialog" class="dialog">
     <form id="combine-form" method="dialog">
       <h2 data-i18n="combine.heading"></h2>
-      <div class="field">
-        <label for="combine-title" data-i18n="combine.title_label"></label>
-        <input id="combine-title" maxlength="200" required />
+      <div class="mb-3">
+        <label class="form-label" for="combine-title" data-i18n="combine.title_label"></label>
+        <input class="form-control" id="combine-title" maxlength="200" required />
       </div>
       <div class="combine-order-head">
-        <p class="muted small-text" data-i18n="combine.hint"></p>
-        <button type="button" id="combine-sort" class="secondary small" data-i18n="combine.sort_button"></button>
+        <p class="text-body-secondary small" data-i18n="combine.hint"></p>
+        <button type="button" id="combine-sort" class="btn btn-sm btn-outline-secondary" data-i18n="combine.sort_button"></button>
       </div>
       <ol id="combine-list" class="combine-list"></ol>
-      <p id="combine-summary" class="muted small-text"></p>
+      <p id="combine-summary" class="text-body-secondary small"></p>
       <fieldset class="choices">
         <legend data-i18n="export.choose"></legend>
         <label class="choice">
-          <input type="checkbox" id="combine-gslides" />
+          <input class="form-check-input" type="checkbox" id="combine-gslides" />
           <span data-i18n="export.gslides"></span>
         </label>
         <label class="choice choice-sub" id="combine-replace-row" hidden>
-          <input type="checkbox" id="combine-replace" />
+          <input class="form-check-input" type="checkbox" id="combine-replace" />
           <span data-i18n="export.replace_label"></span>
         </label>
-        <p id="combine-google-note" class="muted small-text" hidden></p>
+        <p id="combine-google-note" class="text-body-secondary small" hidden></p>
         <label class="choice">
-          <input type="checkbox" id="combine-pptx" />
+          <input class="form-check-input" type="checkbox" id="combine-pptx" />
           <span data-i18n="export.pptx"></span>
         </label>
         <label class="choice">
-          <input type="checkbox" id="combine-pdf" />
+          <input class="form-check-input" type="checkbox" id="combine-pdf" />
           <span data-i18n="combine.pdf"></span>
         </label>
       </fieldset>
-      <p id="combine-error" class="notice notice-error" hidden></p>
+      <p id="combine-error" class="alert alert-danger" hidden></p>
       <div class="dialog-actions">
-        <button type="button" id="combine-cancel" class="secondary" data-i18n="combine.cancel_button"></button>
-        <button type="submit" id="combine-go" data-i18n="combine.convert_button"></button>
+        <button type="button" id="combine-cancel" class="btn btn-outline-secondary" data-i18n="combine.cancel_button"></button>
+        <button class="btn btn-primary" type="submit" id="combine-go" data-i18n="combine.convert_button"></button>
       </div>
     </form>
   </dialog>
@@ -369,13 +630,13 @@
       <h2 id="delete-title" data-i18n="jobs.delete_title"></h2>
       <p id="delete-question"></p>
       <label class="choice" id="delete-google-row" hidden>
-        <input type="checkbox" id="delete-google" />
+        <input class="form-check-input" type="checkbox" id="delete-google" />
         <span id="delete-google-text" data-i18n="jobs.delete_google_label"></span>
       </label>
-      <p id="delete-error" class="notice notice-error" hidden></p>
+      <p id="delete-error" class="alert alert-danger" hidden></p>
       <div class="dialog-actions">
-        <button type="button" id="delete-cancel" class="secondary" data-i18n="jobs.delete_cancel"></button>
-        <button type="submit" id="delete-go" class="danger" data-i18n="jobs.delete_go"></button>
+        <button type="button" id="delete-cancel" class="btn btn-outline-secondary" data-i18n="jobs.delete_cancel"></button>
+        <button type="submit" id="delete-go" class="btn btn-danger" data-i18n="jobs.delete_go"></button>
       </div>
     </form>
   </dialog>
@@ -387,38 +648,38 @@
     <div class="review-head">
       <div>
         <h2 id="review-title"></h2>
-        <p id="review-count" class="muted"></p>
+        <p id="review-count" class="text-body-secondary"></p>
       </div>
-      <div class="button-row">
-        <button type="button" id="review-convert" data-i18n="review.convert_button"></button>
-        <button type="button" id="review-close" class="secondary" data-i18n="review.close_button"></button>
+      <div class="row-actions">
+        <button class="btn btn-primary" type="button" id="review-convert" data-i18n="review.convert_button"></button>
+        <button type="button" id="review-close" class="btn btn-outline-secondary" data-i18n="review.close_button"></button>
       </div>
     </div>
     <div class="review-tools">
       <div class="review-toolbar" id="review-crop-bar">
         <span class="review-tool-label" data-i18n="review.crop_label"></span>
-        <span id="review-crop-status" class="muted small-text"></span>
-        <span class="button-row">
-          <button type="button" id="review-crop-draw" class="secondary small" data-i18n="review.crop_draw"></button>
-          <button type="button" id="review-crop-detect" class="secondary small" data-i18n="review.crop_detect"></button>
-          <button type="button" id="review-crop-remove" class="secondary small" data-i18n="review.crop_remove"></button>
-          <button type="button" id="review-crop-apply" class="small" data-i18n="review.crop_apply" hidden></button>
-          <button type="button" id="review-crop-cancel" class="secondary small" data-i18n="review.crop_cancel" hidden></button>
+        <span id="review-crop-status" class="text-body-secondary small"></span>
+        <span class="row-actions">
+          <button type="button" id="review-crop-draw" class="btn btn-sm btn-outline-secondary" data-i18n="review.crop_draw"></button>
+          <button type="button" id="review-crop-detect" class="btn btn-sm btn-outline-secondary" data-i18n="review.crop_detect"></button>
+          <button type="button" id="review-crop-remove" class="btn btn-sm btn-outline-secondary" data-i18n="review.crop_remove"></button>
+          <button type="button" id="review-crop-apply" class="btn btn-sm btn-primary" data-i18n="review.crop_apply" hidden></button>
+          <button type="button" id="review-crop-cancel" class="btn btn-sm btn-outline-secondary" data-i18n="review.crop_cancel" hidden></button>
         </span>
       </div>
       <div class="review-toolbar" id="review-select-bar">
-        <span id="review-selected" class="small-text"></span>
-        <span class="button-row">
-          <button type="button" id="review-exclude" class="secondary small" data-i18n="review.exclude_selected"></button>
-          <button type="button" id="review-include" class="secondary small" data-i18n="review.include_selected"></button>
-          <button type="button" id="review-keep-only" class="secondary small" data-i18n="review.keep_only"></button>
-          <button type="button" id="review-select-all" class="secondary small" data-i18n="review.select_all"></button>
-          <button type="button" id="review-select-none" class="secondary small" data-i18n="review.select_none"></button>
+        <span id="review-selected" class="small"></span>
+        <span class="row-actions">
+          <button type="button" id="review-exclude" class="btn btn-sm btn-outline-secondary" data-i18n="review.exclude_selected"></button>
+          <button type="button" id="review-include" class="btn btn-sm btn-outline-secondary" data-i18n="review.include_selected"></button>
+          <button type="button" id="review-keep-only" class="btn btn-sm btn-outline-secondary" data-i18n="review.keep_only"></button>
+          <button type="button" id="review-select-all" class="btn btn-sm btn-outline-secondary" data-i18n="review.select_all"></button>
+          <button type="button" id="review-select-none" class="btn btn-sm btn-outline-secondary" data-i18n="review.select_none"></button>
         </span>
       </div>
-      <p id="review-feedback" class="review-feedback small-text" role="status" hidden></p>
+      <p id="review-feedback" class="review-feedback small" role="status" hidden></p>
     </div>
-    <p class="muted small-text" data-i18n="review.hint"></p>
+    <p class="text-body-secondary small" data-i18n="review.hint"></p>
     <div id="review-grid" class="slide-grid" role="group" data-i18n-attr="aria-label:review.grid_label"></div>
   </dialog>
 
@@ -439,37 +700,41 @@
       </div>
     </div>
     <div class="lightbox-bar">
-      <button type="button" id="crop-prev" class="small" data-i18n="review.prev_button"></button>
+      <button type="button" id="crop-prev" class="btn btn-sm" data-i18n="review.prev_button"></button>
       <span id="crop-caption"></span>
-      <button type="button" id="crop-next" class="small" data-i18n="review.next_button"></button>
+      <button type="button" id="crop-next" class="btn btn-sm" data-i18n="review.next_button"></button>
       <span id="crop-size" class="crop-size"></span>
-      <button type="button" id="crop-reset" class="small" data-i18n="review.crop_whole"></button>
-      <button type="button" id="crop-done" class="small crop-done" data-i18n="review.crop_preview"></button>
-      <button type="button" id="crop-close" class="small" data-i18n="review.crop_cancel"></button>
+      <button type="button" id="crop-reset" class="btn btn-sm" data-i18n="review.crop_whole"></button>
+      <button type="button" id="crop-done" class="btn btn-sm crop-done" data-i18n="review.crop_preview"></button>
+      <button type="button" id="crop-close" class="btn btn-sm" data-i18n="review.crop_cancel"></button>
     </div>
-    <p class="crop-hint small-text" data-i18n="review.crop_hint"></p>
+    <p class="crop-hint small" data-i18n="review.crop_hint"></p>
   </dialog>
 
   <dialog id="lightbox" class="lightbox">
     <img id="lightbox-image" alt="" />
     <div class="lightbox-bar">
-      <button type="button" id="lightbox-prev" class="small" data-i18n="review.prev_button"></button>
+      <button type="button" id="lightbox-prev" class="btn btn-sm" data-i18n="review.prev_button"></button>
       <span id="lightbox-caption"></span>
-      <button type="button" id="lightbox-next" class="small" data-i18n="review.next_button"></button>
-      <button type="button" id="lightbox-toggle" class="small"></button>
-      <button type="button" id="lightbox-close" class="small" data-i18n="review.close_button"></button>
+      <button type="button" id="lightbox-next" class="btn btn-sm" data-i18n="review.next_button"></button>
+      <button type="button" id="lightbox-toggle" class="btn btn-sm"></button>
+      <button type="button" id="lightbox-close" class="btn btn-sm" data-i18n="review.close_button"></button>
     </div>
   </dialog>
 
-  <!--
+    <!--
     Plain scripts in dependency order. No bundler, no modules that need a
     build step: each file adds one global and the browser runs them as-is.
     Third-party libraries go in /vendor/ (downloaded once, served by us) so
     the Content-Security-Policy can stay locked to 'self'.
   -->
+  <script src="/vendor/bootstrap.bundle.min.js"></script>
   <script src="/js/dom.js"></script>
   <script src="/js/i18n.js"></script>
+  <script src="/js/undo.js"></script>
   <script src="/js/api.js"></script>
+  <script src="/js/track.js"></script>
+  <script src="/js/nav.js"></script>
   <script src="/js/keys.js"></script>
   <script src="/js/google.js"></script>
   <script src="/js/export.js"></script>
@@ -478,6 +743,11 @@
   <script src="/js/upload.js"></script>
   <script src="/js/youtube.js"></script>
   <script src="/js/jobs.js"></script>
+  <script src="/js/join.js"></script>
+  <script src="/js/pin.js"></script>
+  <script src="/js/invites.js"></script>
+  <script src="/js/logs.js"></script>
+  <script src="/js/app_settings.js"></script>
   <script src="/js/settings.js"></script>
   <script src="/js/app.js"></script>
 </body>

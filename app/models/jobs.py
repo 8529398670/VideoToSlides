@@ -19,6 +19,10 @@ checks the status it expects first. That matters here more than anywhere
 else in the app: the worker process and the web server both write these
 records, and a progress update arriving just after a cancel must not
 resurrect the job.
+
+Deleting is soft, like deleting an API key: the job is cancelled if it was
+running, leaves every listing, and can be put back for RESTORE_WINDOW, with
+its files. The hourly purge then removes the record and the files.
 """
 from __future__ import annotations
 
@@ -27,8 +31,8 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from typing import Any, Callable
 
-from app.core.db import BUCKET_JOBS, Record, Store
-from app.models import from_iso, to_iso, utc_now
+from app.core.db import BUCKET_JOBS, Record, Store, Transaction
+from app.models import RestoreGoneError, deleted_long_ago, from_iso, mark_deleted, to_iso, unmark_deleted, utc_now
 
 STATUS_QUEUED = "queued"
 STATUS_FETCHING = "fetching"
@@ -106,6 +110,9 @@ class Job:
     # offer to trash it.
     gslides: dict[str, str] | None = None
     finished_at: datetime | None = None
+    # Set by soft_delete_job. See the module docstring.
+    deleted_at: datetime | None = None
+    deleted_by: int | None = None
     # The slide area the slides are cut to (Review -> Crop), leaving out a
     # webcam and the background: {"box": [x0, y0, x1, y1] as fractions of
     # the frame, "full_width", "full_height"}, or None for full frames.
@@ -115,6 +122,10 @@ class Job:
     @property
     def active(self) -> bool:
         return self.status in ACTIVE_STATUSES
+
+    @property
+    def deleted(self) -> bool:
+        return self.deleted_at is not None
 
     @property
     def needs_download(self) -> bool:
@@ -153,14 +164,14 @@ class Job:
 
     def to_record(self) -> Record:
         record = asdict(self)
-        for key in ("created_at", "updated_at", "finished_at"):
+        for key in ("created_at", "updated_at", "finished_at", "deleted_at"):
             record[key] = to_iso(getattr(self, key))
         return record
 
     @classmethod
     def from_record(cls, record: Record) -> "Job":
         values = dict(record)
-        for key in ("created_at", "updated_at", "finished_at"):
+        for key in ("created_at", "updated_at", "finished_at", "deleted_at"):
             values[key] = from_iso(values.get(key))
         # Briefly, jobs were added with an "auto_crop" choice; cropping is
         # now done in Review.
@@ -251,7 +262,8 @@ def get_job(store: Store, job_id: int) -> Job | None:
 
 
 def list_jobs(store: Store) -> list[Job]:
-    return [Job.from_record(record) for _, record in store.all(BUCKET_JOBS)]
+    """Every job, leaving out deleted ones."""
+    return [job for job in (Job.from_record(record) for _, record in store.all(BUCKET_JOBS)) if not job.deleted]
 
 
 def list_user_jobs(store: Store, user_id: int) -> list[Job]:
@@ -259,8 +271,56 @@ def list_user_jobs(store: Store, user_id: int) -> list[Job]:
     return sorted((job for job in list_jobs(store) if job.user_id == user_id), key=lambda job: job.id, reverse=True)
 
 
-def delete_job(store: Store, job_id: int) -> None:
-    store.delete(BUCKET_JOBS, job_id)
+def soft_delete_job(store: Store, job_id: int, actor_id: int | None) -> bool:
+    """Take a job out of every listing, restorable for RESTORE_WINDOW. A
+    running job must be cancelled first, so a restored one never comes back
+    half way through a run. False if there is no such job."""
+
+    def mutate(record: Record) -> bool:
+        mark_deleted(record, actor_id)
+        return True
+
+    return _update(store, job_id, mutate) is not None
+
+
+def restore_job(store: Store, job_id: int, actor_id: int, actor_is_admin: bool) -> Job:
+    """Undo soft_delete_job. Raises a RestoreError when the window has passed
+    or the actor is neither whoever deleted it nor an admin."""
+    with store.transaction() as tx:
+        record = tx.get(BUCKET_JOBS, job_id)
+        if record is None:
+            raise RestoreGoneError()
+        unmark_deleted(record, actor_id, actor_is_admin)
+        tx.put(BUCKET_JOBS, job_id, record)
+    return Job.from_record(record)
+
+
+def delete_user_jobs_tx(tx: Transaction, user_id: int, actor_id: int | None) -> int:
+    """Everything an account being deleted still has, in the caller's
+    transaction: cancelled and marked, for the purge to remove with its
+    files."""
+    count = 0
+    for job_id, record in tx.all(BUCKET_JOBS):
+        if record["user_id"] != user_id or record.get("deleted_at") is not None:
+            continue
+        if record["status"] in ACTIVE_STATUSES:
+            record["status"] = STATUS_CANCELLED
+        mark_deleted(record, actor_id)
+        tx.put(BUCKET_JOBS, job_id, record)
+        count += 1
+    return count
+
+
+def purge_deleted_jobs(store: Store) -> list[int]:
+    """Remove the records of jobs past their undo window, and return their
+    ids so the caller can remove the files."""
+    gone: list[int] = []
+    with store.transaction() as tx:
+        for job_id, record in tx.all(BUCKET_JOBS):
+            if deleted_long_ago(record):
+                tx.delete(BUCKET_JOBS, job_id)
+                gone.append(job_id)
+    return gone
 
 
 def _update(store: Store, job_id: int, mutate: Callable[[Record], bool]) -> Job | None:

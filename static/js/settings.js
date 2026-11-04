@@ -1,260 +1,265 @@
-// Settings (the gear icon, admins only): every server-wide setting, built
-// from /api/settings so a setting added in app/core/settings.py appears here
-// with no change to this file -- only its label in language.yaml.
+// The Settings screen (owner only): config.yaml, one field per setting,
+// grouped by section. app.js calls Settings.init( me ) for admins; only the
+// owner gets past the first line, and the server answers anyone else with a
+// 404 regardless.
 //
-// Edits collect into one set of changes and go to the server together on
-// Save. "Reset" sends null for a field, which puts it back to the default
-// from config.yaml / tunables.py. The Google client secret is never sent
-// back; leaving its box empty keeps the stored one.
+// Everything on the screen comes from the server (GET /api/owner/settings):
+// each key's type, value, default, help text and badge are worked out there
+// from defaults.yaml's comments, so this file knows nothing about any one
+// setting. A badge says when a change takes effect:
+//
+//   Live      at once
+//   Restart   saved now, used when the server restarts
+//   Scripts   read by docker/run.sh, not the server
+//
+// Saving sends only the fields that changed, with the version of the file
+// they were loaded from. The server rewrites just those values in place --
+// every comment in config.yaml stays -- and refuses with a 409 if the file
+// changed since, so a hand edit made meanwhile is never overwritten. The
+// secret key is not in config.yaml and never reaches this page; the screen
+// only says which file holds it.
+//
+// A save is undoable (Ctrl+Z, or the toast's button): the undo puts the old
+// values back through the same route, and is refused the same way if the
+// file has moved on since.
 const Settings = {
-  me: null,
-  data: null,
-  changes: {},
-  loading: false,
+  refreshMs: 10000,
+  timer: null,
+  snapshot: null,
+  // key -> { input , state } for every field on screen.
+  fields: {},
 
-  init( me ) {
-    this.me = me;
-    if ( me.role !== "admin" ) return;
-    Dom.get( "settings-form" ).addEventListener( "submit" , this.onSave.bind( this ) );
-    Dom.get( "settings-discard" ).addEventListener( "click" , this.discard.bind( this ) );
+  async init( me ) {
+    if ( !me.is_owner ) return;
+    Dom.show( Dom.get( "settings-panel" ) , true );
+    Dom.get( "settings-form" ).addEventListener( "submit" , ( event ) => {
+      event.preventDefault();
+      this.save();
+    } );
+    Dom.get( "settings-reload" ).addEventListener( "click" , () => this.load() );
+    await this.load();
+    // Pick up hand edits while the screen is open, unless that would throw
+    // away something typed here.
+    this.timer = window.setInterval( () => {
+      if ( Nav.current() === "settings" && !document.hidden && this.changes().count === 0 ) this.load( true );
+    } , this.refreshMs );
   },
 
-  async open() {
-    if ( this.loading || ( this.data && Object.keys( this.changes ).length ) ) return;
-    this.loading = true;
+  // quiet: no error banner if it fails, and (unless force) no redraw when
+  // nothing changed -- the background refresh.
+  async load( quiet , force ) {
+    let snapshot;
     try {
-      this.data = await Api.getSettings();
-      this.changes = {};
-      this.render();
+      snapshot = await Api.settings();
     } catch ( error ) {
-      App.showError( error.message );
-    } finally {
-      this.loading = false;
+      if ( !quiet ) App.showError( error.message );
+      return;
     }
-  },
-
-  text( key , values ) {
-    return values ? I18n.format( key , values ) : I18n.get( key );
-  },
-
-  // How a value reads in "Default: …".
-  shown( field , value ) {
-    if ( field.type === "bool" ) return I18n.get( value ? "settings.value_on" : "settings.value_off" );
-    if ( field.type === "cores" ) return value ? String( value ) : I18n.get( "settings.cores_default" );
-    if ( value === "" || value == null ) return "—";
-    return String( value );
-  },
-
-  render() {
-    const root = Dom.get( "settings-groups" );
-    Dom.clear( root );
-    this.data.groups.forEach( function ( group ) {
-      const card = Dom.el( "section" , { class: "card settings-group" , children: [
-        Dom.el( "h2" , { text: I18n.get( "settings.groups." + group.id ) } ),
-      ] } );
-      if ( group.id === "google" ) Settings.googleIntro( card );
-      if ( group.id === "processing" ) Settings.machineIntro( card );
-      group.fields.forEach( function ( field ) { card.appendChild( Settings.row( field ) ); } );
-      root.appendChild( card );
-    } );
-    this.updateBar();
-  },
-
-  machineIntro( card ) {
-    const machine = this.data.machine;
-    if ( !machine ) return;
-    const key = machine.physical && machine.physical !== machine.cores ? "settings.machine_physical" : "settings.machine";
-    card.appendChild( Dom.el( "p" , { class: "muted small-text" , text: I18n.format( key , machine ) } ) );
-  },
-
-  // A core count for the slider's readout; 0 (stored) is "no limit".
-  coresText( count , total ) {
-    if ( !count || count >= total ) return I18n.format( "settings.cores_all" , { total: total } );
-    return I18n.format( "settings.cores_value" , { count: count , total: total } );
-  },
-
-  googleIntro( card ) {
-    card.appendChild( Dom.el( "p" , { class: "muted small-text" , text: I18n.get( "settings.google_steps" ) } ) );
-    const code = Dom.el( "code" , { text: this.data.google_redirect_effective } );
-    const copied = Dom.el( "span" , { class: "muted small-text" , text: I18n.get( "google.copied_notice" ) , attrs: { hidden: "" } } );
-    card.appendChild( Dom.el( "div" , { class: "redirect-box" , children: [
-      Dom.el( "span" , { class: "small-text" , text: I18n.get( "settings.redirect_hint" ) } ),
-      Dom.el( "span" , { class: "copy-line" , children: [
-        code,
-        Dom.el( "button" , {
-          class: "secondary small",
-          text: I18n.get( "google.copy_button" ) || I18n.get( "api_keys.copy_button" ),
-          attrs: { type: "button" },
-          on: { click: function () { Dom.copy( code , copied ); } },
-        } ),
-        copied,
-      ] } ),
-    ] } ) );
-  },
-
-  input( field , id ) {
-    if ( field.type === "bool" ) {
-      const box = Dom.el( "input" , { attrs: { type: "checkbox" , id: id } } );
-      box.checked = Boolean( field.value );
-      box.addEventListener( "change" , function () { Settings.set( field , box.checked ); } );
-      return box;
-    }
-    if ( field.type === "choice" ) {
-      const select = Dom.el( "select" , { attrs: { id: id } , children: field.choices.map( function ( choice ) {
-        return Dom.el( "option" , { text: String( choice ) , attrs: { value: String( choice ) } } );
-      } ) } );
-      select.value = String( field.value );
-      select.addEventListener( "change" , function () { Settings.set( field , Number( select.value ) ); } );
-      return select;
-    }
-    if ( field.type === "cores" ) {
-      // The right end means no limit, stored as 0.
-      const total = field.max;
-      const slider = Dom.el( "input" , { class: "cores-slider" , attrs: {
-        type: "range" , id: id , min: "1" , max: String( total ) , step: "1" ,
-      } } );
-      slider.value = String( field.value && field.value < total ? field.value : total );
-      const readout = Dom.el( "output" , { class: "small-text" , attrs: { for: id } } );
-      const show = function () {
-        const count = Number( slider.value );
-        Dom.text( readout , Settings.coresText( count , total ) );
-        slider.setAttribute( "aria-valuetext" , readout.textContent );
-      };
-      show();
-      slider.addEventListener( "input" , function () {
-        show();
-        const count = Number( slider.value );
-        Settings.set( field , count >= total ? 0 : count );
-      } );
-      return Dom.el( "div" , { class: "cores-input" , children: [ slider , readout ] } );
-    }
-    if ( field.type === "str" || field.type === "secret" ) {
-      const attrs = { type: field.type === "secret" ? "password" : "text" , id: id , spellcheck: "false" };
-      if ( field.type === "secret" ) {
-        attrs.placeholder = I18n.get( field.set ? "settings.secret_set" : "settings.secret_unset" );
-        attrs.autocomplete = "new-password";
-      } else if ( field.key === "google_redirect_url" ) {
-        attrs.placeholder = this.data.google_redirect_default;
-      }
-      const box = Dom.el( "input" , { attrs: attrs } );
-      box.value = field.type === "secret" ? "" : String( field.value || "" );
-      if ( field.key === "google_redirect_url" && field.value === this.data.google_redirect_default && !field.overridden ) box.value = "";
-      box.addEventListener( "input" , function () { Settings.set( field , box.value ); } );
-      return box;
-    }
-    const attrs = { type: "number" , id: id , inputmode: field.type === "int" ? "numeric" : "decimal" };
-    if ( field.min != null ) attrs.min = String( field.min );
-    if ( field.max != null ) attrs.max = String( field.max );
-    if ( field.step != null ) attrs.step = String( field.step );
-    const box = Dom.el( "input" , { attrs: attrs } );
-    box.value = String( field.value );
-    box.addEventListener( "input" , function () {
-      Settings.set( field , box.value === "" ? undefined : Number( box.value ) );
-    } );
-    return box;
-  },
-
-  row( field ) {
-    const id = "setting-" + field.key;
-    const label = I18n.get( "settings.fields." + field.key + ".label" ) || field.key;
-    const help = I18n.get( "settings.fields." + field.key + ".help" );
-    const reset = Dom.el( "button" , {
-      class: "secondary small",
-      text: I18n.get( "settings.reset_button" ),
-      attrs: { type: "button" },
-      on: { click: function () { Settings.reset( field , row ); } },
-    } );
-    reset.hidden = !field.overridden;
-    const meta = Dom.el( "span" , { class: "muted small-text" , text: field.type === "secret" ? "" :
-      I18n.format( "settings.default_label" , { value: Settings.shown( field , field.default ) } ) } );
-    const changed = Dom.el( "span" , { class: "badge setting-changed" , text: I18n.get( "settings.changed_label" ) } );
-    changed.hidden = !field.overridden;
-    const row = Dom.el( "div" , { class: "setting-row" + ( field.type === "bool" ? " is-bool" : "" ) , children: [
-      Dom.el( "div" , { class: "setting-text" , children: [
-        Dom.el( "label" , { text: label , attrs: { for: id } } ),
-        help ? Dom.el( "p" , { class: "muted small-text" , text: help } ) : null,
-        Dom.el( "div" , { class: "setting-meta" , children: [ meta , changed , reset ] } ),
-      ].filter( Boolean ) } ),
-      Dom.el( "div" , { class: "setting-input" , children: [ this.input( field , id ) ] } ),
-    ] } );
-    row.setAttribute( "data-key" , field.key );
-    return row;
-  },
-
-  set( field , value ) {
-    if ( value === undefined ) {
-      delete this.changes[ field.key ];
-    } else if ( field.type !== "secret" && value === field.value && !( field.key in this.changes && this.changes[ field.key ] === null ) ) {
-      delete this.changes[ field.key ];
-    } else if ( field.type === "secret" && value === "" ) {
-      delete this.changes[ field.key ];
-    } else {
-      this.changes[ field.key ] = value;
-    }
-    this.markRow( field.key );
-    this.updateBar();
-  },
-
-  reset( field , row ) {
-    this.changes[ field.key ] = null;
-    const box = row.querySelector( "input, select" );
-    if ( field.type === "cores" ) {
-      box.value = String( field.default && field.default < field.max ? field.default : field.max );
-      box.dispatchEvent( new Event( "input" ) );
-      this.changes[ field.key ] = null;
-    } else if ( field.type === "bool" ) box.checked = Boolean( field.default );
-    else if ( field.type === "secret" || field.key === "google_redirect_url" ) box.value = "";
-    else box.value = String( field.default );
-    this.markRow( field.key );
-    this.updateBar();
-  },
-
-  markRow( key ) {
-    const row = Dom.get( "settings-groups" ).querySelector( '[data-key="' + key + '"]' );
-    if ( row ) row.classList.toggle( "is-dirty" , key in this.changes );
-  },
-
-  updateBar() {
-    const dirty = Object.keys( this.changes ).length > 0;
-    Dom.get( "settings-save" ).disabled = !dirty;
-    Dom.get( "settings-discard" ).disabled = !dirty;
-    Dom.text( Dom.get( "settings-status" ) , dirty ? I18n.get( "settings.unsaved_notice" ) : "" );
-  },
-
-  discard() {
-    this.changes = {};
+    const previous = this.snapshot;
+    this.snapshot = snapshot;
+    if ( quiet && !force && previous && previous.version === snapshot.version &&
+         JSON.stringify( previous.error ) === JSON.stringify( snapshot.error ) &&
+         previous.stale === snapshot.stale && previous.writable === snapshot.writable ) return;
     this.render();
   },
 
-  async onSave( event ) {
-    event.preventDefault();
-    const button = Dom.get( "settings-save" );
-    button.disabled = true;
-    try {
-      this.data = await Api.saveSettings( this.changes );
-      this.changes = {};
-      this.render();
-      Dom.text( Dom.get( "settings-status" ) , I18n.get( "settings.saved_notice" ) );
-      this.afterSave();
-    } catch ( error ) {
-      App.showError( error.message );
-      this.updateBar();
+  editable() {
+    return this.snapshot.writable && !this.snapshot.stale;
+  },
+
+  render() {
+    const snapshot = this.snapshot;
+    Dom.text( Dom.get( "settings-file" ) , I18n.get( "settings.file" ).replace( "{file}" , snapshot.file ) );
+    Dom.text( Dom.get( "settings-secret" ) , I18n.get( "settings.secret_note" ).replace( "{path}" , snapshot.secret_file ) );
+
+    const invalid = Dom.get( "settings-invalid" );
+    Dom.text( invalid , snapshot.error ? I18n.get( "settings.invalid_file" ).replace( "{error}" , snapshot.error.message ) : "" );
+    Dom.show( invalid , Boolean( snapshot.error ) );
+    Dom.show( Dom.get( "settings-stale" ) , snapshot.stale );
+    Dom.show( Dom.get( "settings-read-only" ) , !snapshot.writable && !snapshot.stale );
+    Dom.show( Dom.get( "settings-changed" ) , false );
+    Dom.show( Dom.get( "settings-problems" ) , false );
+
+    const holder = Dom.get( "settings-sections" );
+    Dom.clear( holder );
+    this.fields = {};
+    snapshot.sections.forEach( ( section ) => {
+      const block = Dom.el( "fieldset" , { class: "settings-section" } );
+      block.appendChild( Dom.el( "legend" , { class: "h5" , text: section.name } ) );
+      if ( section.help ) block.appendChild( Dom.el( "p" , { class: "form-text settings-help" , text: section.help } ) );
+      section.keys.forEach( ( state ) => block.appendChild( this.renderKey( state ) ) );
+      holder.appendChild( block );
+    } );
+    this.updateSave();
+  },
+
+  renderKey( state ) {
+    const id = "setting-" + state.key.replace( /[^a-z0-9]+/gi , "-" );
+    const disabled = state.locked || !this.editable();
+    let input;
+    if ( state.type === "bool" ) {
+      input = Dom.el( "input" , { class: "form-check-input" , attrs: { type: "checkbox" , role: "switch" , id: id } } );
+      input.checked = Boolean( state.value );
+    } else if ( state.type === "list" ) {
+      input = Dom.el( "textarea" , { class: "form-control font-monospace" , attrs: { id: id , rows: String( Math.max( 2 , state.value.length + 1 ) ) } } );
+      input.value = state.value.join( "\n" );
+    } else {
+      input = Dom.el( "input" , { class: "form-control" , attrs: {
+        id: id,
+        type: state.type === "int" ? "number" : "text",
+        step: "1",
+        autocomplete: "off",
+        spellcheck: "false",
+      } } );
+      input.value = String( state.value );
+    }
+    input.disabled = disabled;
+    input.addEventListener( "input" , () => this.updateSave() );
+    input.addEventListener( "change" , () => this.updateSave() );
+    this.fields[ state.key ] = { input: input , state: state };
+
+    const tone = { live: "success" , restart: "warning" , scripts: "secondary" }[ state.apply ] || "secondary";
+    const label = Dom.el( "label" , { class: "form-label settings-label" , attrs: { for: id } , children: [
+      Dom.el( "code" , { text: state.name } ),
+      Dom.badge( I18n.get( "settings.apply_" + state.apply ) || state.apply , tone ),
+    ] } );
+    label.lastChild.setAttribute( "title" , I18n.get( "settings.apply_" + state.apply + "_help" ) );
+    // An admin's value on the app's Settings screen wins over this file.
+    if ( state.overridden ) {
+      label.appendChild( Dom.badge( I18n.get( "settings.overridden" ) , "info" ) );
+      label.lastChild.setAttribute( "title" , I18n.get( "settings.overridden_help" ) );
+    }
+
+    const notes = Dom.el( "div" , { class: "form-text" } );
+    if ( state.help ) notes.appendChild( Dom.el( "div" , { class: "settings-help" , text: state.help } ) );
+    if ( state.type === "list" ) notes.appendChild( Dom.el( "div" , { text: I18n.get( "settings.list_help" ) } ) );
+    notes.appendChild( Dom.el( "div" , { text: I18n.get( "settings.default" ).replace( "{value}" , this.format( state.default ) ) } ) );
+    if ( state.pending_restart ) {
+      notes.appendChild( Dom.el( "div" , { class: "text-warning-emphasis" , text: I18n.get( "settings.pending_restart" ).replace( "{running}" , this.format( state.running ) ) } ) );
+    }
+    if ( state.locked ) notes.appendChild( Dom.el( "div" , { text: I18n.get( "settings.locked" ) } ) );
+    const problem = Dom.el( "div" , { class: "invalid-feedback" } );
+    this.fields[ state.key ].problem = problem;
+
+    const row = Dom.el( "div" , { class: "settings-key" , attrs: { "data-key": state.key } } );
+    if ( state.type === "bool" ) {
+      row.appendChild( label );
+      row.appendChild( Dom.el( "div" , { class: "form-check form-switch" , children: [ input ] } ) );
+    } else {
+      row.appendChild( label );
+      row.appendChild( input );
+    }
+    row.appendChild( problem );
+    row.appendChild( notes );
+    return row;
+  },
+
+  format( value ) {
+    if ( Array.isArray( value ) ) return value.length ? value.join( ", " ) : I18n.get( "settings.empty" );
+    if ( value === "" ) return I18n.get( "settings.empty" );
+    return String( value );
+  },
+
+  read( field ) {
+    const input = field.input;
+    switch ( field.state.type ) {
+      case "bool": return input.checked;
+      case "int": return input.value.trim() === "" ? NaN : Number( input.value );
+      case "list": return input.value.split( "\n" ).map( ( line ) => line.trim() ).filter( Boolean );
+      default: return input.value;
     }
   },
 
-  // Settings that change what the rest of the page offers.
-  afterSave() {
-    const field = function ( key ) {
-      for ( const group of Settings.data.groups ) {
-        for ( const entry of group.fields ) if ( entry.key === key ) return entry;
+  // { values: { key: new } , previous: { key: old } , count }
+  changes() {
+    const result = { values: {} , previous: {} , count: 0 };
+    Object.entries( this.fields ).forEach( ( entry ) => {
+      const field = entry[ 1 ];
+      const value = this.read( field );
+      const changed = JSON.stringify( value ) !== JSON.stringify( field.state.value );
+      field.input.classList.toggle( "settings-dirty" , changed );
+      if ( !changed ) return;
+      result.values[ entry[ 0 ] ] = value;
+      result.previous[ entry[ 0 ] ] = field.state.value;
+      result.count += 1;
+    } );
+    return result;
+  },
+
+  updateSave() {
+    const count = this.changes().count;
+    Dom.get( "settings-save" ).disabled = count === 0 || !this.editable();
+    Dom.text( Dom.get( "settings-unsaved" ) , count ? I18n.get( "settings.unsaved" ).replace( "{count}" , count ) : "" );
+  },
+
+  showProblems( problems ) {
+    const general = [];
+    ( problems || [] ).forEach( ( problem ) => {
+      // Each problem starts with the key it is about.
+      const key = Object.keys( this.fields ).filter( ( name ) => problem.startsWith( name ) ).sort( ( a , b ) => b.length - a.length )[ 0 ];
+      if ( key ) {
+        this.fields[ key ].input.classList.add( "is-invalid" );
+        Dom.text( this.fields[ key ].problem , problem );
+      } else {
+        general.push( problem );
       }
-      return null;
-    };
-    const youtube = field( "youtube_enabled" );
-    if ( youtube ) {
-      Dom.show( Dom.get( "youtube-form" ) , youtube.value );
-      Dom.show( Dom.get( "youtube-hint" ) , youtube.value && I18n.get( "convert.youtube_hint" ) !== "" );
+    } );
+    const box = Dom.get( "settings-problems" );
+    Dom.text( box , general.join( "\n" ) );
+    Dom.show( box , general.length > 0 );
+    const first = document.querySelector( "#settings-sections .is-invalid" );
+    if ( first ) first.focus();
+  },
+
+  async save() {
+    const pending = this.changes();
+    if ( pending.count === 0 ) return;
+    Object.values( this.fields ).forEach( ( field ) => field.input.classList.remove( "is-invalid" ) );
+    let result;
+    try {
+      result = await this.apply( this.snapshot.version , pending.values );
+    } catch ( error ) {
+      this.showSaveError( error );
+      return;
     }
-    Google.refresh();
+    Undo.saved( Dom.get( "settings-form" ) );
+    // Each direction expects the file the other one left behind, so an undo
+    // after a hand edit is refused (409) rather than overwriting it.
+    const versions = { after: result.version , before: null };
+    const restart = ( result.restart || [] ).length > 0;
+    Dom.toast( I18n.get( restart ? "settings.saved_restart" : "settings.saved" ) , "ok" );
+    Undo.record( {
+      label: I18n.get( "undo.settings" ),
+      toast: false,
+      undo: async () => { versions.before = ( await this.apply( versions.after , pending.previous ) ).version; },
+      redo: async () => { versions.after = ( await this.apply( versions.before , pending.values ) ).version; },
+    } );
+  },
+
+  async apply( version , values ) {
+    const result = await Api.saveSettings( version , values );
+    // The file holds these values now. Show that straight away, so a refresh
+    // that fails (a rate limit just lowered, say) cannot leave them looking
+    // unsaved; the refresh then brings in what else the server worked out.
+    this.snapshot.version = result.version;
+    this.snapshot.sections.forEach( ( section ) => section.keys.forEach( ( state ) => {
+      if ( Object.prototype.hasOwnProperty.call( values , state.key ) ) state.value = values[ state.key ];
+    } ) );
+    this.render();
+    await this.load( true , true );
+    return result;
+  },
+
+  showSaveError( error ) {
+    const payload = error.payload || {};
+    if ( error.status === 409 && payload.error === "settings_changed" ) {
+      Dom.show( Dom.get( "settings-changed" ) , true );
+      return;
+    }
+    if ( error.status === 400 && payload.problems ) {
+      this.showProblems( payload.problems );
+      return;
+    }
+    App.showError( error.message );
   },
 };

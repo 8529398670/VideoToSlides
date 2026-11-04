@@ -22,10 +22,12 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
 
 from app.core import encryption
+from app.core.logs import KIND_AUTH, LEVEL_INFO
 from app.core.security import actor_from, check_csrf
 from app.google import oauth
 from app.models import google_accounts, oauth_states
 from app.routes.helpers import bad_request, forbidden, get_config, get_store, not_found, read_json, run
+from app.routes.logs import audit, audit_as
 
 CODE_MAX = 2048
 STATE_MAX = 256
@@ -83,6 +85,7 @@ async def callback(request: Request) -> Response:
         print(f"[google] connecting user {user_id} failed: {failure}", flush=True)
         return _back("failed")
     await run(google_accounts.save_account, store, user_id, refresh_token, email)
+    audit_as(request, {"user_id": user_id}, KIND_AUTH, LEVEL_INFO, "google account linked")
     return _back("connected")
 
 
@@ -98,4 +101,5 @@ async def disconnect(request: Request) -> Response:
     if account is not None:
         await run(google_accounts.delete_account, store, user_id)
         await run(oauth.revoke, account.refresh_token)
+        audit(request, KIND_AUTH, "google account unlinked")
     return JSONResponse({"ok": True})

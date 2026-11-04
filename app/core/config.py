@@ -10,18 +10,27 @@ shell scripts follow the same rule -- they ask this module for their values
 parsing YAML themselves, so there is exactly one parser and one set of
 validation rules.
 
-Defaults are not written in Python. They live in defaults.yaml, which ships
-beside this file, documents every key, and is what `config init` writes out.
+Defaults are not written in Python. They live in config/defaults.yaml, which
+ships with the code, documents every key, and is what `config init` writes out.
 A config.yaml is decoded on top of it, strictly: an unknown key is an error,
 because a typo that is silently ignored is a setting that silently is not
 applied.
+
+The secret key is not in config.yaml. It is in secret.key beside it (see
+config_secret.py), which is what lets config.yaml be edited while the server
+runs -- from the owner's Settings screen or by hand -- without either path
+ever touching the key. config_live.py holds the running configuration and
+applies those edits; yaml_edit.py rewrites single values in place so the
+file's comments survive; config_schema.py reads which keys can change live
+from the tags in defaults.yaml.
 """
 from __future__ import annotations
 
 import ipaddress
 import os
 import re
-from dataclasses import dataclass, field, fields
+from urllib.parse import urlsplit
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
 
@@ -37,17 +46,45 @@ APP_SLUG = "videotoslides"
 
 # Filenames this app uses. Everything it persists lives under the app
 # directory -- see default_app_dir for why.
+# The folder of a source checkout that holds config.yaml, config.example.yaml,
+# language.yaml and the defaults.
+CONFIG_DIR_NAME = "config"
 CONFIG_FILE_NAME = "config.yaml"
 DATABASE_FILE_NAME = "app.db"
 STORAGE_DIR_NAME = "storage"
+LOGS_DIR_NAME = "logs"
 LANGUAGE_FILE_NAME = "language.yaml"
+# Beside config.yaml. See config_secret.secret_path_for.
+SECRET_FILE_NAME = "secret.key"
+# The previous config.yaml, kept in the app directory whenever the container
+# rewrites its mounted copy in place. See config_live.write_config_file.
+BACKUP_FILE_NAME = "config.yaml.bak"
 
-DEFAULTS_PATH = Path(__file__).with_name("defaults.yaml")
+# The folder holding app/ -- the project root in a checkout, /app in the image.
+CODE_ROOT = Path(__file__).resolve().parent.parent.parent
+DEFAULTS_PATH = CODE_ROOT / CONFIG_DIR_NAME / "defaults.yaml"
+# What turns defaults.yaml into config.example.yaml: a note on how to copy it
+# into place. See example_file_content.
+EXAMPLE_HEADER_PATH = CODE_ROOT / CONFIG_DIR_NAME / "example_header.yaml"
+# The committed copy of the defaults that a fresh clone copies to
+# config.yaml. Nothing reads it.
+EXAMPLE_FILE_NAME = "config.example.yaml"
 
 
 class ConfigError(Exception):
     """config.yaml is missing, malformed, or holds a value that would fail
     later in a confusing way. The message is meant to be shown as-is."""
+
+
+class ValidationError(ConfigError):
+    """Everything wrong with a config.yaml at once. Each problem starts with
+    the key it is about ("server.port must be ..."), which is how the
+    Settings screen puts it under the right field."""
+
+    def __init__(self, problems: list[str], label: str = "") -> None:
+        self.problems = list(problems)
+        text = "; ".join(self.problems)
+        super().__init__(f"{label}: {text}" if label else text)
 
 
 # ---------------------------------------------------------------------------
@@ -57,7 +94,7 @@ class ConfigError(Exception):
 # The dataclasses below are the schema. Every key in defaults.yaml must be a
 # field here and every field must be in defaults.yaml, so the two cannot drift
 # silently. The docker section is decoded and validated too even though the
-# server never reads it: that is what lets dockerRun.sh fail on a typo before
+# server never reads it: that is what lets docker/run.sh fail on a typo before
 # it starts anything.
 
 
@@ -70,10 +107,10 @@ class AppSection:
 class ServerSection:
     host: str
     port: int
+    public_url: str
     app_dir: str
     static_dir: str
     language_file: str
-    secret_key: str
     encrypt_at_rest: bool
     secure_cookies: bool
     cookie_name: str
@@ -83,6 +120,12 @@ class ServerSection:
     body_limit_bytes: int
     rate_limit_max: int
     rate_limit_window_seconds: int
+    mcp: bool
+    # Deprecated: the key lives in secret.key. This is read only so that a
+    # config.yaml from before the move can be migrated
+    # (config_secret.migrate_legacy_secret); defaults.yaml has no such key,
+    # so nothing else ever sees it.
+    secret_key: str = ""
 
 
 @dataclass
@@ -120,8 +163,21 @@ class YoutubeSection:
 @dataclass
 class GoogleSection:
     client_id: str
-    client_secret: str
     redirect_url: str
+    # In DEPRECATED below: accepted from config.yaml, kept out of the schema.
+    client_secret: str = ""
+
+
+@dataclass
+class LogsSection:
+    enabled: bool
+    retention_days: int
+    max_total_mb: int
+    max_file_mb: int
+    compress_after_days: int
+    static_assets: bool
+    ui_clicks: bool
+    echo: bool
 
 
 @dataclass
@@ -147,8 +203,19 @@ class File:
     uploads: UploadsSection
     youtube: YoutubeSection
     google: GoogleSection
+    logs: LogsSection
     docker: DockerSection
 
+
+# Fields that may be absent from defaults.yaml: kept only so an older
+# config.yaml still decodes.
+# Keys config.yaml may hold but that are not settings: neither defaults.yaml
+# nor the schema has them, so they never reach the Settings screen, the
+# activity log's record of a change, or config.example.yaml. server.secret_key
+# is only there to be migrated out. google.client_secret is the Google OAuth
+# client's credential, written by `config google` and read straight from
+# file.google; an admin can also set it (encrypted) from the app's Settings.
+DEPRECATED = {"server": {"secret_key"}, "google": {"client_secret"}}
 
 SECTIONS: dict[str, type] = {
     "app": AppSection,
@@ -158,6 +225,7 @@ SECTIONS: dict[str, type] = {
     "uploads": UploadsSection,
     "youtube": YoutubeSection,
     "google": GoogleSection,
+    "logs": LogsSection,
     "docker": DockerSection,
 }
 
@@ -168,6 +236,23 @@ SECTIONS: dict[str, type] = {
 
 
 @dataclass(frozen=True)
+class LogsConfig:
+    """config.yaml's logs section, resolved: sizes in bytes, and the directory
+    the day files go in (<app_dir>/logs, created 0700 by load). See
+    app/core/logs.py."""
+
+    enabled: bool = True
+    dir: Path = Path(LOGS_DIR_NAME)
+    retention_days: int = 30
+    max_total_bytes: int = 500 * 1024 * 1024
+    max_file_bytes: int = 50 * 1024 * 1024
+    compress_after_days: int = 1
+    static_assets: bool = False
+    ui_clicks: bool = True
+    echo: bool = True
+
+
+@dataclass(frozen=True)
 class Config:
     """config.yaml after resolution: paths made absolute, container overrides
     applied. The rest of the app reads this, never File, so a change to the
@@ -175,15 +260,25 @@ class Config:
 
     project_name: str
 
-    # The config.yaml this was loaded from. It also holds the secret key,
-    # which is why it is reported wherever backups are mentioned.
+    # What relative paths in config.yaml are resolved against. See
+    # project_dir_for.
+    project_dir: Path
+
+    # Where a browser reaches this server, for the links it prints:
+    # server.public_url when set, otherwise one worked out from the listen
+    # address (see server_url). url_source names which, so a printed link can
+    # say how much to trust it.
+    url: str
+    url_source: str
+
+    # The config.yaml this was loaded from.
     config_file: Path
-    # True when this run wrote config_file because none existed. The startup
-    # log says so, since a fresh key was generated.
+    # True when this run wrote config_file because none existed.
     config_created: bool
-    # Non-empty when config_file is readable by other users. A warning rather
-    # than an error so a misconfigured mode never stops a server that was
-    # working, but it does get logged on every start.
+    # Non-empty when secret.key is readable by other users, or config.yaml
+    # writable by them. A warning rather than an error so a misconfigured
+    # mode never stops a server that was working, but it does get logged on
+    # every start.
     config_warning: str
 
     # The one directory this application owns: the database and any uploaded
@@ -259,14 +354,16 @@ class Config:
     youtube_max_height: int = 1080
     youtube_max_playlist_items: int = 200
 
-    # Empty client_id means the Google Slides export is switched off.
+    # Without both, the one-click Google sign-in is switched off. The secret may
+    # come from config.yaml or from the app's Settings, so it is checked here,
+    # on the result, rather than in validate().
     google_client_id: str = ""
     google_client_secret: str = field(default="", repr=False)
     google_redirect_url: str = ""
 
     @property
     def google_enabled(self) -> bool:
-        return self.google_client_id != ""
+        return self.google_client_id != "" and self.google_client_secret != ""
 
     @property
     def jobs_dir(self) -> Path:
@@ -281,6 +378,24 @@ class Config:
         """Scratch space. Not /tmp: the container's root filesystem is
         read-only and its tmpfs is small, and video work is large."""
         return self.storage_dir / "tmp"
+    # Whether POST /mcp exists. It answers only API keys, so with
+    # api_keys_enabled off it is not registered either.
+    mcp_enabled: bool = True
+
+    # The activity log's settings; see app/core/logs.py.
+    logs: LogsConfig = field(default_factory=LogsConfig)
+
+    # secret.key, beside config_file: the one file besides the app directory
+    # that a backup must include. secret_created is true when this run
+    # generated the key, secret_migrated when it moved server.secret_key out
+    # of config.yaml into it. The startup log says so either way.
+    secret_file: Path = Path(SECRET_FILE_NAME)
+    secret_created: bool = False
+    secret_migrated: bool = False
+
+    # What this was built from, for config_live.Holder.
+    file: Any = field(default=None, repr=False, compare=False)
+    raw: str = field(default="", repr=False, compare=False)
 
     @property
     def listen_address(self) -> str:
@@ -310,26 +425,36 @@ def default_app_dir() -> Path:
 
 def locate() -> tuple[Path, bool]:
     """Find the config.yaml in use: the pinned path inside the container
-    image, otherwise ./config.yaml, otherwise the one in the default app
-    directory. When none exists, the path is where one would be created.
+    image, otherwise ./config/config.yaml, otherwise the one in the default
+    app directory. When none exists, the path is where one would be created.
 
-    ./config.yaml comes first because that is a source checkout, which is
-    also where dockerRun.sh reads it. Run from anywhere else, the app falls
+    ./config/config.yaml comes first because that is a source checkout, which
+    is also where the scripts read it. Run from anywhere else, the app falls
     through to ~/.config/<slug>/ and finds the same file every time."""
     if PINNED.config_file:
         path = Path(PINNED.config_file)
         return path, path.is_file()
-    local = Path(CONFIG_FILE_NAME).absolute()
+    local = (Path(CONFIG_DIR_NAME) / CONFIG_FILE_NAME).absolute()
     if local.is_file():
         return local, True
     path = (default_app_dir() / CONFIG_FILE_NAME).absolute()
     return path, path.is_file()
 
 
+def project_dir_for(config_path: Path) -> Path:
+    """The directory relative paths in config.yaml resolve against. In a
+    checkout (and in the container image, /app) config.yaml sits in config/,
+    and paths like ./static and ./data mean the project folder around it, so
+    that is the parent. Anywhere else -- ~/.config/<slug>/ -- it is the folder
+    holding config.yaml."""
+    folder = config_path.parent
+    return folder.parent if folder.name == CONFIG_DIR_NAME else folder
+
+
 def resolve_path(base: Path, value: str) -> str:
-    """Make a config path absolute against the directory holding config.yaml,
-    so the same file means the same thing whatever directory the process was
-    started from."""
+    """Make a config path absolute against the project directory
+    (project_dir_for), so the same file means the same thing whatever
+    directory the process was started from."""
     if value == "" or os.path.isabs(value):
         return value
     return str(base / value)
@@ -431,7 +556,7 @@ def _build(values: dict[str, dict[str, Any]]) -> File:
     sections = {}
     for name, schema in SECTIONS.items():
         given = values.get(name, {})
-        missing = [f.name for f in fields(schema) if f.name not in given]
+        missing = [f.name for f in fields(schema) if f.name not in given and f.name not in DEPRECATED.get(name, set())]
         if missing:
             raise ConfigError(f"defaults.yaml is missing {', '.join(f'{name}.{key}' for key in missing)}")
         sections[name] = schema(**given)
@@ -447,16 +572,22 @@ def defaults() -> File:
         raise ConfigError(f"the shipped defaults.yaml is invalid: {error}") from None
 
 
-def parse(raw: str, label: str) -> File:
-    """Decode a config.yaml over the defaults and validate the result. It does
-    not require a secret key; load() and `config check` do."""
+def decode_over_defaults(raw: str, label: str) -> File:
+    """parse() without validate(): the file's values over the defaults,
+    strictly decoded. The secret-key migration uses it because moving the key
+    must not depend on every other setting being right."""
     merged = decode_strict(DEFAULTS_PATH.read_text(encoding="utf-8"), "defaults.yaml")
     for section, values in decode_strict(raw, label).items():
         merged.setdefault(section, {}).update(values)
-    file = _build(merged)
+    return _build(merged)
+
+
+def parse(raw: str, label: str) -> File:
+    """Decode a config.yaml over the defaults and validate the result."""
+    file = decode_over_defaults(raw, label)
     problems = validate(file)
     if problems:
-        raise ConfigError(f"{label}: " + "; ".join(problems))
+        raise ValidationError(problems, label)
     return file
 
 
@@ -490,6 +621,23 @@ _RESTART = re.compile(r"^(no|always|unless-stopped|on-failure(:[0-9]+)?)$")
 _SIZE = re.compile(r"^[0-9]+[bkmgBKMG]?$")
 _CPUS = re.compile(r"^[0-9]+(\.[0-9]+)?$")
 _SECRET = re.compile(r"^[0-9a-fA-F]{64}$")
+
+
+def _valid_public_url(value: str) -> bool:
+    if value == "":
+        return True
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        return False
+    return (
+        parts.scheme in ("http", "https")
+        and bool(parts.hostname)
+        and parts.path in ("", "/")
+        and not parts.query
+        and not parts.fragment
+        and parts.username is None
+    )
 
 
 def _valid_ip(value: str) -> bool:
@@ -532,6 +680,11 @@ def validate(file: File) -> list[str]:
     server = file.server
     check(server.host.strip() != "", "server.host must not be empty")
     check(1 <= server.port <= 65535, f"server.port must be 1-65535, got {server.port}")
+    check(
+        _valid_public_url(server.public_url),
+        f"server.public_url {server.public_url!r} must be empty or a bare origin like "
+        "https://app.example.com (http or https, no path)",
+    )
     check(server.cookie_name.strip() != "", "server.cookie_name must not be empty")
     check(server.proxy_header.strip() != "", "server.proxy_header must not be empty")
     check(
@@ -574,14 +727,17 @@ def validate(file: File) -> list[str]:
     check(1 <= youtube.max_playlist_items <= 5000, "youtube.max_playlist_items must be 1-5000")
 
     google = file.google
-    if google.client_id.strip():
-        check(google.client_secret.strip() != "", "google.client_secret is required when google.client_id is set")
     if google.redirect_url.strip():
         check(
             google.redirect_url.startswith(("http://", "https://"))
             and google.redirect_url.rstrip("/").endswith("/api/google/callback"),
             "google.redirect_url must be empty or the full http(s) address of /api/google/callback",
         )
+    logs = file.logs
+    check(1 <= logs.retention_days <= 3650, f"logs.retention_days must be 1-3650, got {logs.retention_days}")
+    check(logs.max_total_mb >= 1, "logs.max_total_mb must be positive")
+    check(1 <= logs.max_file_mb <= logs.max_total_mb, "logs.max_file_mb must be positive and no more than logs.max_total_mb")
+    check(logs.compress_after_days >= 0, "logs.compress_after_days must be 0 (never) or more")
 
     docker = file.docker
     check(bool(_IMAGE.match(docker.image)), f"docker.image {docker.image!r} is not a valid lowercase image name")
@@ -605,107 +761,150 @@ def default_google_redirect(port: int) -> str:
     return f"http://localhost:{port}/api/google/callback"
 
 
-def check_secret_key(file: File, path: Path) -> None:
+def check_secret_key(key: str, label: str) -> None:
     """Separate from validate() because only a process that will actually use
-    the key needs one.
+    the key needs one. label says where the key came from, for the message.
 
-    An empty key is refused rather than filled in. A file that already exists
-    was created with a key, so an empty one means it was removed -- and
+    An empty key is refused rather than filled in. A secret.key that exists
+    was written with a key, so an empty one means it was emptied -- and
     quietly generating a replacement would make every existing record
     permanently unreadable."""
-    key = file.server.secret_key.strip()
+    key = key.strip()
     if key == "":
         raise ConfigError(
-            f"server.secret_key is empty in {path}\n"
+            f"{label} is empty\n"
             "  If this app already has data, put back the key it was written with -- a new key cannot read it.\n"
-            "  For a fresh install, generate one with: openssl rand -hex 32"
+            "  For a fresh install, delete the empty file and the server writes a new one."
         )
     if not _SECRET.match(key):
-        raise ConfigError(f"server.secret_key in {path} must be 64 hex characters (32 bytes), got {len(key)} characters")
+        raise ConfigError(f"{label} must hold 64 hex characters (32 bytes), got {len(key)} characters")
 
 
-def permission_warning(path: Path) -> str:
-    """Flag a config.yaml anyone on the machine can read. The file holds the
-    secret key, so that is everyone's copy of it."""
+def permission_warning(config_path: Path, secret_path: Path) -> str:
+    """Flag a secret.key other users can read or anyone but its owner can
+    change, and a config.yaml anyone on the machine can write -- the server
+    applies an edit to that within seconds. Group read on secret.key is
+    allowed: it is how the container's user reads it (see docker/run.sh)."""
     if os.name == "nt":
         return ""
+    problems = []
     try:
-        mode = path.stat().st_mode & 0o777
+        mode = secret_path.stat().st_mode & 0o777
+        if mode & 0o027:
+            problems.append(f"{secret_path} is open to other users (mode {mode:04o}) and holds the secret key -- chmod 600 it")
     except OSError:
-        return ""
-    if mode & 0o004:
-        return f"{path} is readable by every user (mode {mode:04o}) and holds the secret key -- chmod 600 it"
-    return ""
+        pass
+    try:
+        mode = config_path.stat().st_mode & 0o777
+        if mode & 0o002:
+            problems.append(f"{config_path} is writable by every user (mode {mode:04o}), and the server applies edits to it -- chmod 600 it")
+    except OSError:
+        pass
+    return "; ".join(problems)
 
 
 # ---------------------------------------------------------------------------
 # creating a config.yaml
 # ---------------------------------------------------------------------------
 
-_SECRET_KEY_LINE = re.compile(r'^(\s*secret_key:\s*)""', re.MULTILINE)
+_SECRET_KEY_IN_DEFAULTS = re.compile(r"^\s*secret_key:", re.MULTILINE)
+
+
+def _defaults_without_secret() -> str:
+    """defaults.yaml, checked to hold no key: every config.yaml and the
+    committed example are copies of it."""
+    text = DEFAULTS_PATH.read_text(encoding="utf-8")
+    if _SECRET_KEY_IN_DEFAULTS.search(text):
+        raise ConfigError("defaults.yaml must not contain server.secret_key -- the key lives in secret.key")
+    return text
 
 
 def new_file_content() -> str:
-    """defaults.yaml with a freshly generated secret key -- the whole file,
-    comments included, so the result documents itself."""
-    from app.core import encryption  # imported here so `health` stays light
-
-    text = DEFAULTS_PATH.read_text(encoding="utf-8")
-    matches = _SECRET_KEY_LINE.findall(text)
-    if len(matches) != 1:
-        raise ConfigError(f'defaults.yaml must contain exactly one `secret_key: ""` line, found {len(matches)}')
-    key = encryption.generate_key_hex()
-    return _SECRET_KEY_LINE.sub(lambda match: f'{match.group(1)}"{key}"', text)
+    """defaults.yaml as it is -- the whole file, comments included, so the
+    result documents itself. It holds no secret: that is written to
+    secret.key separately."""
+    return _defaults_without_secret()
 
 
-def write_new(path: Path) -> None:
-    """Create path from new_file_content(), refusing to overwrite: an existing
-    config.yaml holds a key that existing data depends on."""
+def example_file_content() -> str:
+    """defaults.yaml with a header explaining how to copy it into place.
+    Generated rather than kept by hand so that it cannot drift from the
+    defaults it documents."""
+    return EXAMPLE_HEADER_PATH.read_text(encoding="utf-8") + _defaults_without_secret()
+
+
+def write_example(path: Path) -> None:
+    """Write config.example.yaml. Unlike write_new it overwrites: the file
+    holds no secret, and regenerating it is the point."""
+    try:
+        path.write_text(example_file_content(), encoding="utf-8")
+    except OSError as error:
+        raise ConfigError(f"could not write {path}: {error.strerror}") from None
+
+
+def write_new(path: Path) -> bool:
+    """Create path from new_file_content(), refusing to overwrite: an
+    existing config.yaml is someone's settings. A secret.key is written
+    beside it unless one is already there -- an existing key is what existing
+    data depends on, so it is never replaced. Returns whether it wrote one."""
+    from app.core import config_secret
+
     content = new_file_content()
     try:
-        # 0700 because the secret key lives in here.
+        # 0700 because secret.key lives in here too.
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except OSError as error:
         raise ConfigError(f"could not create {path}: {error.strerror}") from None
     with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
         handle.write(content)
+    secret_path = config_secret.secret_path_for(path)
+    if secret_path.is_file():
+        return False
+    config_secret.write_secret(secret_path, config_secret.generate_secret())
+    return True
 
 
 # ---------------------------------------------------------------------------
 
 
 def load() -> Config:
-    """Find config.yaml (creating it with a fresh key if there is none),
-    validate it, and make sure the app directory exists. The server and the
-    manage CLI both start here."""
+    """Find config.yaml (creating it, and secret.key, if there is none), move
+    a secret key out of an older config.yaml (see
+    config_secret.resolve_secret), validate it, and make sure the app
+    directory exists. The server and the manage CLI both start here."""
     path, exists = locate()
+    return load_path(path, exists)
+
+
+def load_path(path: Path, exists: bool) -> Config:
+    """load() for a config.yaml whose path is already known: the one locate()
+    found, or a test's."""
+    from app.core import config_secret
+
     created = False
     if not exists:
         if in_container():
-            raise ConfigError(f"no config at {path} -- dockerRun.sh mounts config.yaml there")
+            raise ConfigError(f"no config at {path} -- docker/run.sh mounts the project's config/config.yaml there")
         write_new(path)
         created = True
 
     file = read_file(path)
-    check_secret_key(file, path)
+    paths = resolve_paths(file, path)
+    secret = config_secret.resolve_secret(file, path, paths.database_path)
+    if secret.rewrote:
+        # The migration took the key's line out of config.yaml: build from
+        # the file as it now is, which is also what the Holder starts from.
+        file = read_file(path)
+    raw = path.read_bytes().decode("utf-8")
 
-    base = path.parent
-
-    app_dir = default_app_dir()
-    if file.server.app_dir:
-        app_dir = Path(resolve_path(base, file.server.app_dir))
-    if PINNED.app_dir:
-        app_dir = Path(PINNED.app_dir)
-    app_dir = app_dir.absolute()
-
-    storage_dir = app_dir / STORAGE_DIR_NAME
     for directory, purpose in (
-        (app_dir, "app directory"),
-        (storage_dir, "storage directory"),
-        (storage_dir / "jobs", "jobs directory"),
-        (storage_dir / "uploads", "uploads directory"),
-        (storage_dir / "tmp", "scratch directory"),
+        (paths.app_dir, "app directory"),
+        (paths.app_dir / STORAGE_DIR_NAME, "storage directory"),
+        (paths.app_dir / LOGS_DIR_NAME, "logs directory"),
+        (paths.app_dir / STORAGE_DIR_NAME / "jobs", "jobs directory"),
+        (paths.app_dir / STORAGE_DIR_NAME / "uploads", "uploads directory"),
+        (paths.app_dir / STORAGE_DIR_NAME / "tmp", "scratch directory"),
     ):
         try:
             # 0700 because the database lives in here.
@@ -713,25 +912,60 @@ def load() -> Config:
         except OSError as error:
             raise ConfigError(f"could not create {purpose} {str(directory)!r}: {error.strerror}") from None
 
-    # An operator can drop a language.yaml into the app directory to reword
-    # the UI without touching the code. Failing that, the one beside
-    # config.yaml (a source checkout) is used, and failing that the copy that
-    # ships with the code (app/core/assets.py decides).
-    language_file = resolve_path(base, file.server.language_file)
-    if language_file == "":
-        candidate = app_dir / LANGUAGE_FILE_NAME
-        language_file = str(candidate if candidate.is_file() else base / LANGUAGE_FILE_NAME)
+    secret_path = config_secret.secret_path_for(path)
+    warning = "; ".join(part for part in (permission_warning(path, secret_path), secret.warning) if part)
+    return replace(
+        build_config(file, path, paths, secret.key),
+        config_created=created,
+        config_warning=warning,
+        secret_created=secret.created,
+        secret_migrated=secret.migrated,
+        raw=raw,
+    )
 
+
+def project_values(file: File, port: int) -> dict[str, Any]:
+    """This app's own [live] settings, as Config fields. One function for
+    build_config and config_live.live_config, so a value cannot read one way
+    at startup and another after an edit."""
+    return {
+        "jobs_max_concurrent": file.jobs.max_concurrent,
+        "jobs_scan_workers": file.jobs.scan_workers or max(1, (os.cpu_count() or 2) - 1),
+        "jobs_extract_workers": file.jobs.extract_workers,
+        "jobs_cpu_limit": file.jobs.cpu_limit,
+        "jobs_low_priority": file.jobs.low_priority,
+        "jobs_downloads_ahead": file.jobs.downloads_ahead,
+        "jobs_keep_source": file.jobs.keep_source,
+        "upload_max_bytes": file.uploads.max_bytes,
+        "youtube_enabled": file.youtube.enabled,
+        "youtube_max_height": file.youtube.max_height,
+        "youtube_max_playlist_items": file.youtube.max_playlist_items,
+        "google_client_id": file.google.client_id.strip(),
+        "google_client_secret": file.google.client_secret.strip(),
+        "google_redirect_url": file.google.redirect_url.strip() or default_google_redirect(port),
+    }
+
+
+def build_config(file: File, path: Path, paths: "Paths", secret_key: str) -> Config:
+    """config.yaml resolved into the Config the server runs on. It creates
+    nothing, which is what lets the Holder rebuild the live part of it on
+    every edit (see config_live.live_config)."""
+    from app.core import config_secret
+
+    url, url_source = server_url(file)
     return Config(
         project_name=file.app.name,
+        project_dir=paths.project_dir,
+        url=url,
+        url_source=url_source,
         config_file=path,
-        config_created=created,
-        config_warning=permission_warning(path),
-        app_dir=app_dir,
-        database_path=app_dir / DATABASE_FILE_NAME,
-        storage_dir=storage_dir,
-        static_dir=resolve_path(base, file.server.static_dir),
-        language_file=language_file,
+        config_created=False,
+        config_warning="",
+        app_dir=paths.app_dir,
+        database_path=paths.database_path,
+        storage_dir=paths.app_dir / STORAGE_DIR_NAME,
+        static_dir=paths.static_dir,
+        language_file=paths.language_file,
         host=PINNED.host or file.server.host,
         port=file.server.port,
         secure_cookies=file.server.secure_cookies,
@@ -740,7 +974,7 @@ def load() -> Config:
         login_token_ttl_seconds=file.auth.login_token_ttl_seconds,
         api_keys_enabled=file.auth.api_keys,
         api_key_ttl_seconds=file.auth.api_key_ttl_seconds,
-        secret_key=file.server.secret_key.strip(),
+        secret_key=secret_key,
         encrypt_at_rest=file.server.encrypt_at_rest,
         rate_limit_max=file.server.rate_limit_max,
         rate_limit_window_seconds=file.server.rate_limit_window_seconds,
@@ -748,19 +982,93 @@ def load() -> Config:
         trust_proxy=file.server.trust_proxy,
         trusted_proxies=tuple(entry.strip() for entry in file.server.trusted_proxies),
         proxy_header=file.server.proxy_header,
-        jobs_max_concurrent=file.jobs.max_concurrent,
-        jobs_scan_workers=file.jobs.scan_workers or max(1, (os.cpu_count() or 2) - 1),
-        jobs_extract_workers=file.jobs.extract_workers,
-        jobs_cpu_limit=file.jobs.cpu_limit,
-        jobs_low_priority=file.jobs.low_priority,
-        jobs_downloads_ahead=file.jobs.downloads_ahead,
-        jobs_keep_source=file.jobs.keep_source,
-        upload_max_bytes=file.uploads.max_bytes,
+        **project_values(file, file.server.port),
         upload_chunk_bytes=file.uploads.chunk_bytes,
-        youtube_enabled=file.youtube.enabled,
-        youtube_max_height=file.youtube.max_height,
-        youtube_max_playlist_items=file.youtube.max_playlist_items,
-        google_client_id=file.google.client_id.strip(),
-        google_client_secret=file.google.client_secret.strip(),
-        google_redirect_url=file.google.redirect_url.strip() or default_google_redirect(file.server.port),
+        mcp_enabled=file.server.mcp,
+        logs=LogsConfig(
+            enabled=file.logs.enabled,
+            dir=paths.app_dir / LOGS_DIR_NAME,
+            retention_days=file.logs.retention_days,
+            max_total_bytes=file.logs.max_total_mb * 1024 * 1024,
+            max_file_bytes=file.logs.max_file_mb * 1024 * 1024,
+            compress_after_days=file.logs.compress_after_days,
+            static_assets=file.logs.static_assets,
+            ui_clicks=file.logs.ui_clicks,
+            echo=file.logs.echo,
+        ),
+        secret_file=config_secret.secret_path_for(path),
+        file=file,
     )
+
+
+@dataclass(frozen=True)
+class Paths:
+    """Where everything config.yaml names actually is, resolved the one way
+    the server resolves it. `config shell server` prints the same values, so
+    the scripts never work out a path on their own."""
+
+    project_dir: Path
+    app_dir: Path
+    database_path: Path
+    static_dir: str
+    language_file: str
+
+
+def resolve_paths(file: File, config_path: Path) -> Paths:
+    """Work the paths out without creating anything."""
+    base = project_dir_for(config_path)
+    app_dir = default_app_dir()
+    if file.server.app_dir:
+        app_dir = Path(resolve_path(base, file.server.app_dir))
+    if PINNED.app_dir:
+        app_dir = Path(PINNED.app_dir)
+    app_dir = app_dir.absolute()
+
+    # An operator can drop a language.yaml into the app directory to reword
+    # the UI without touching the code. Failing that, the one beside
+    # config.yaml (config/language.yaml in a checkout) is used, and failing
+    # that the copy that ships with the code (app/core/assets.py decides).
+    language_file = resolve_path(base, file.server.language_file)
+    if language_file == "":
+        candidate = app_dir / LANGUAGE_FILE_NAME
+        language_file = str(candidate if candidate.is_file() else config_path.parent / LANGUAGE_FILE_NAME)
+
+    return Paths(
+        project_dir=base,
+        app_dir=app_dir,
+        database_path=app_dir / DATABASE_FILE_NAME,
+        static_dir=resolve_path(base, file.server.static_dir),
+        language_file=language_file,
+    )
+
+
+def server_url(file: File) -> tuple[str, str]:
+    """The address printed links start with, and where it came from.
+    server.public_url wins: only the operator knows what sits in front.
+    Without it, the container's answer is the address Docker publishes
+    (docker.bind_address:docker.host_port), and anywhere else it is the
+    listen address -- with a wildcard host shown as loopback, since 0.0.0.0
+    is not somewhere a browser can go."""
+    if file.server.public_url:
+        return file.server.public_url.rstrip("/"), "server.public_url"
+    if in_container():
+        return docker_url(file)
+    return (
+        "http://" + _host_port(file.server.host, file.server.port),
+        "server.host and server.port; this machine only -- set server.public_url for the address people use",
+    )
+
+
+def docker_url(file: File) -> tuple[str, str]:
+    """server_url for the container as seen from the host."""
+    if file.server.public_url:
+        return file.server.public_url.rstrip("/"), "server.public_url"
+    return (
+        "http://" + _host_port(file.docker.bind_address, file.docker.host_port),
+        "docker.bind_address and docker.host_port, the published port -- set server.public_url for the address people use",
+    )
+
+
+def _host_port(host: str, port: int) -> str:
+    host = {"0.0.0.0": "127.0.0.1", "": "127.0.0.1", "::": "::1"}.get(host, host)
+    return f"[{host}]:{port}" if ":" in host else f"{host}:{port}"

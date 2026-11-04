@@ -1,7 +1,5 @@
-// Page logic for the account + admin screen this template ships with.
-//
-// Most projects will replace much of this file. What is worth keeping is the
-// shape: load the language file, ask /api/me once, then branch on
+// Page logic: signing in, and the account + admin screens. What matters here
+// is the shape: load the language file, ask /api/me once, then branch on
 // authenticated/role. Do not re-check the session anywhere else -- the server
 // is the authority, and a second client-side notion of "am I logged in" is
 // how the two drift apart.
@@ -17,7 +15,6 @@ const App = {
     try {
       await I18n.load();
       I18n.apply();
-      Theme.init();
     } catch ( error ) {
       // Without the language file every label is blank, so say something in
       // the one place that can afford a hardcoded string.
@@ -37,6 +34,10 @@ const App = {
 
     if ( this.loginCredential() !== "" ) {
       this.renderLoginConfirm( me );
+      return;
+    }
+    if ( Join.credential() !== "" ) {
+      await Join.init( me );
       return;
     }
     if ( !me.authenticated ) {
@@ -107,15 +108,20 @@ const App = {
 
   async renderSignedIn( me ) {
     Dom.show( Dom.get( "signed-in" ) , true );
-    this.showWho( me.display_name );
+    Dom.show( Dom.get( "app-nav" ) , true );
+    this.labelAccount();
+    Theme.render( Dom.get( "theme-picker" ) );
     Dom.get( "display-name" ).value = me.display_name;
-    this.initNav();
 
     Dom.get( "rename-form" ).addEventListener( "submit" , this.onRename.bind( this ) );
     Dom.get( "logout-button" ).addEventListener( "click" , this.onLogout.bind( this ) );
+    Dom.get( "my-link-button" ).addEventListener( "click" , this.onMyLoginLink.bind( this ) );
+    Dom.get( "my-link-copy-button" ).addEventListener( "click" , () => Dom.copy( Dom.get( "my-link-value" ) ) );
 
-    // Each screen owns its own file and its own init(); these lines are the
-    // only place that knows they exist.
+    // Each screen owns its own file and its own init(). This is the one line
+    // that knows the API keys screen exists.
+    Track.init( me );
+    Pin.init( me );
     await Keys.init( me );
     await Google.init( me );
     Export.init( me );
@@ -123,24 +129,70 @@ const App = {
     Upload.init( me );
     Youtube.init( me );
     await Jobs.init( me );
-    Settings.init( me );
 
-    if ( me.role !== "admin" ) return;
+    if ( me.role === "admin" ) {
+      Dom.show( Dom.get( "admin-panel" ) , true );
+      Dom.get( "create-user-form" ).addEventListener( "submit" , this.onCreateUser.bind( this ) );
+      Dom.get( "copy-link-button" ).addEventListener( "click" , this.onCopyLink.bind( this ) );
+      await this.refreshUsers();
+      await Invites.init( me );
+      AppSettings.init( me );
+      // Only the owner gets the Logs and Settings screens; each init checks
+      // is_owner.
+      await Logs.init( me );
+      await Settings.init( me );
+    }
 
-    Dom.show( Dom.get( "admin-panel" ) , true );
-    Dom.get( "create-user-form" ).addEventListener( "submit" , this.onCreateUser.bind( this ) );
-    Dom.get( "copy-link-button" ).addEventListener( "click" , this.onCopyLink.bind( this ) );
-    await this.refreshUsers();
+    // Last, so the sidebar offers exactly the screens the lines above un-hid.
+    Nav.init();
   },
 
   async onRename( event ) {
     event.preventDefault();
     const value = Dom.get( "display-name" ).value.trim();
+    const previous = this.currentUser.display_name;
+    if ( value === previous ) return;
     try {
-      await Api.rename( value );
-      this.currentUser.display_name = value;
-      this.showWho( value );
-      Dom.flash( Dom.get( "rename-saved" ) );
+      await this.applyRename( value , previous );
+    } catch ( error ) {
+      this.showError( error.message );
+      return;
+    }
+    // Let go of the field, so the next Ctrl+Z undoes the rename rather than
+    // the typing.
+    Undo.saved( event.target );
+    // The server-backed undo example: both directions go through the API, so
+    // Ctrl+Z puts the old name back on the account, not just on the screen.
+    // Each says which name it expects to find, so a rename made in another
+    // tab since is refused (409) rather than overwritten.
+    Undo.record( {
+      label: I18n.get( "undo.rename" ),
+      toast: true,
+      undo: () => this.applyRename( previous , value ),
+      redo: () => this.applyRename( value , previous ),
+    } );
+  },
+
+  async applyRename( value , expect ) {
+    await Api.rename( value , expect );
+    this.currentUser.display_name = value;
+    Dom.get( "display-name" ).value = value;
+    this.labelAccount();
+  },
+
+  // The sidebar's Account entry names who is signed in on its second line.
+  labelAccount() {
+    const user = this.currentUser;
+    Dom.text( Dom.get( "sidebar-user" ) , user.display_name + " (" + user.role + ")" );
+  },
+
+  // A fresh one-time link for this account, to open on another device. The
+  // server only allows it from a browser session, never an API key.
+  async onMyLoginLink() {
+    try {
+      const issued = await Api.createMyLoginLink();
+      Dom.text( Dom.get( "my-link-value" ) , window.location.origin + issued.login_path );
+      Dom.show( Dom.get( "my-link-box" ) , true );
     } catch ( error ) {
       this.showError( error.message );
     }
@@ -178,7 +230,7 @@ const App = {
   },
 
   async onCopyLink() {
-    await Dom.copy( Dom.get( "login-link-value" ) , Dom.get( "copied-notice" ) );
+    await Dom.copy( Dom.get( "login-link-value" ) );
   },
 
   async refreshUsers() {
@@ -194,9 +246,10 @@ const App = {
     Dom.clear( body );
     users.forEach( function ( user ) {
       const statusKey = user.disabled ? "admin.status_disabled" : "admin.status_active";
+      const statusTone = user.disabled ? "secondary" : "success";
 
       const reissueButton = Dom.el( "button" , {
-        class: "secondary small",
+        class: "btn btn-sm btn-outline-secondary",
         text: I18n.get( "admin.reissue_button" ),
         on: { click: async function () {
           try {
@@ -206,12 +259,18 @@ const App = {
         } },
       } );
 
+      // The server is the authority on all of these; the rules below only
+      // decide which buttons it would refuse, so they are not offered. Your
+      // own row and the owner's never get revoke, disable, or delete.
+      const isSelf = user.id === App.currentUser.id;
+      const isProtected = isSelf || user.owner;
+
       // Revoking is for "someone else may have this account's credentials":
       // it ends every session, unused login link, and API key, and leaves the
       // account enabled. Not offered on your own row -- the server refuses
       // that, since it would sign you out with no way back in.
-      const revokeButton = user.id === App.currentUser.id ? null : Dom.el( "button" , {
-        class: "secondary small",
+      const revokeButton = isProtected ? null : Dom.el( "button" , {
+        class: "btn btn-sm btn-outline-danger",
         text: I18n.get( "admin.revoke_button" ),
         on: { click: async function () {
           const question = I18n.get( "admin.revoke_confirm" ).replace( "{name}" , user.display_name );
@@ -223,8 +282,8 @@ const App = {
         } },
       } );
 
-      const toggleButton = Dom.el( "button" , {
-        class: "secondary small",
+      const toggleButton = isProtected ? null : Dom.el( "button" , {
+        class: "btn btn-sm btn-outline-secondary",
         text: I18n.get( user.disabled ? "admin.enable_button" : "admin.disable_button" ),
         on: { click: async function () {
           try {
@@ -234,69 +293,45 @@ const App = {
         } },
       } );
 
+      // Deleting removes the account and everything it held, for good. Any
+      // admin may delete a user; only the owner may delete another admin.
+      const canDelete = !isProtected && ( user.role !== "admin" || App.currentUser.is_owner );
+      const deleteButton = !canDelete ? null : Dom.el( "button" , {
+        class: "btn btn-sm btn-outline-danger",
+        text: I18n.get( "admin.delete_button" ),
+        on: { click: async function () {
+          const question = I18n.get( "admin.delete_confirm" ).replace( "{name}" , user.display_name );
+          if ( question !== "" && !window.confirm( question ) ) return;
+          try {
+            await Api.deleteUser( user.id );
+            await App.refreshUsers();
+            if ( App.currentUser.api_keys_enabled ) await Keys.refreshAll();
+          } catch ( error ) { App.showError( error.message ); }
+        } },
+      } );
+
+      const ownerLabel = I18n.get( "admin.owner_label" );
+      const roleText = user.owner && ownerLabel !== "" ? user.role + " (" + ownerLabel + ")" : user.role;
+
       // Built with createElement + textContent, never an HTML string: a
       // display name is user-controlled input.
       body.appendChild( Dom.el( "tr" , { children: [
         Dom.el( "td" , { text: user.display_name } ),
-        Dom.el( "td" , { text: user.role } ),
-        Dom.el( "td" , { text: I18n.get( statusKey ) } ),
+        Dom.el( "td" , { text: roleText } ),
+        Dom.el( "td" , { children: [ Dom.badge( I18n.get( statusKey ) , statusTone ) ] } ),
         Dom.el( "td" , { children: [
-          Dom.el( "div" , { class: "row-actions" , children: [ reissueButton , revokeButton , toggleButton ].filter( Boolean ) } ),
+          Dom.el( "div" , { class: "row-actions" , children: [ reissueButton , revokeButton , toggleButton , deleteButton ].filter( Boolean ) } ),
         ] } ),
       ] } ) );
     } );
   },
 
-  // One page, three views, chosen by the URL hash so the back button and a
-  // reload keep them: the videos (no hash), the profile (#account: name,
-  // Google, API keys, and the admin panel for admins), and Settings
-  // (#settings, admins only). The top bar has no tabs -- the title goes home,
-  // and two icons open the other two.
-  initNav() {
-    Dom.show( Dom.get( "header-actions" ) , true );
-    Dom.show( Dom.get( "settings-button" ) , this.currentUser.role === "admin" );
-    Dom.get( "brand-link" ).addEventListener( "click" , function ( event ) {
-      event.preventDefault();
-      App.go( "" );
-    } );
-    Dom.get( "profile-button" ).addEventListener( "click" , function () { App.go( "account" ); } );
-    Dom.get( "settings-button" ).addEventListener( "click" , function () { App.go( "settings" ); } );
-    window.addEventListener( "hashchange" , this.showView.bind( this ) );
-    this.showView();
-  },
-
-  go( view ) {
-    // Clicking the icon of the view already open goes back to the videos.
-    const current = window.location.hash.replace( "#" , "" );
-    const next = current === view ? "" : view;
-    if ( next === "" ) window.history.pushState( null , "" , window.location.pathname );
-    else window.location.hash = next;
-    this.showView();
-  },
-
-  showView() {
-    const hash = window.location.hash.replace( "#" , "" );
-    const isAdmin = this.currentUser && this.currentUser.role === "admin";
-    const view = hash === "account" ? "account" : hash === "settings" && isAdmin ? "settings" : "convert";
-    Dom.show( Dom.get( "view-convert" ) , view === "convert" );
-    Dom.show( Dom.get( "view-account" ) , view === "account" );
-    Dom.show( Dom.get( "view-settings" ) , view === "settings" );
-    Dom.get( "profile-button" ).classList.toggle( "is-active" , view === "account" );
-    Dom.get( "settings-button" ).classList.toggle( "is-active" , view === "settings" );
-    if ( view === "settings" ) Settings.open();
-    window.scrollTo( 0 , 0 );
-  },
-
-  // The signed-in name lives in the profile icon's tooltip now.
-  showWho( name ) {
-    const button = Dom.get( "profile-button" );
-    const label = I18n.get( "header.profile" );
-    button.setAttribute( "title" , label ? label + " — " + name : name );
-  },
-
+  // message may be an error code the server answered with (pin_wrong,
+  // invite_link_full, ...); language.yaml's errors section words those.
   showError( message ) {
     const banner = Dom.get( "error-banner" );
-    Dom.text( banner , message || I18n.get( "errors.generic" ) );
+    const worded = message ? I18n.get( "errors." + message ) : "";
+    Dom.text( banner , worded || message || I18n.get( "errors.generic" ) );
     Dom.flash( banner , 5000 );
   },
 };

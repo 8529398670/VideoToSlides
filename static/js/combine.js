@@ -114,7 +114,7 @@ const Combine = {
         checkbox,
         Dom.el( "div" , { class: "combine-name" , children: [
           Dom.el( "span" , { text: job.title } ),
-          Dom.el( "span" , { class: "muted small-text" , text: I18n.format( "combine.item_slides" , { count: job.included_count } ) } ),
+          Dom.el( "span" , { class: "small text-body-secondary" , text: I18n.format( "combine.item_slides" , { count: job.included_count } ) } ),
         ] } ),
         this.moveButton( "↑" , "combine.up_label" , -1 ),
         this.moveButton( "↓" , "combine.down_label" , 1 ),
@@ -126,7 +126,7 @@ const Combine = {
 
   moveButton( symbol , labelKey , step ) {
     return Dom.el( "button" , {
-      class: "secondary small",
+      class: "btn btn-sm btn-outline-secondary",
       text: symbol,
       attrs: { type: "button" , "aria-label": I18n.get( labelKey ) , title: I18n.get( labelKey ) },
       on: { click: function ( event ) {

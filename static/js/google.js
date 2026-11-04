@@ -1,5 +1,5 @@
 // The Google account connection behind "Export to Google Slides" (the
-// default export), shown on the profile view.
+// default export), shown on its own screen.
 //
 // Connecting sends the browser to Google's consent screen and back to
 // /api/google/callback, which lands on /?google=connected (or =failed /
@@ -15,7 +15,7 @@ const Google = {
     Dom.show( Dom.get( "google-panel" ) , true );
     Dom.get( "google-connect" ).addEventListener( "click" , this.connect.bind( this ) );
     Dom.get( "google-disconnect" ).addEventListener( "click" , this.disconnect.bind( this ) );
-    Dom.get( "google-setup" ).addEventListener( "click" , function () { App.go( "settings" ); } );
+    Dom.get( "google-setup" ).addEventListener( "click" , function () { Nav.show( "app-settings" ); } );
     this.showReturn();
     await this.refresh();
   },
@@ -31,7 +31,7 @@ const Google = {
     const outcome = params.get( "google" );
     if ( [ "connected" , "failed" , "noscope" ].indexOf( outcome ) < 0 ) return;
     const box = Dom.get( "google-result" );
-    box.className = "notice " + ( outcome === "connected" ? "notice-ok" : "notice-error" );
+    box.className = "alert " + ( outcome === "connected" ? "alert-success" : "alert-danger" );
     Dom.text( box , I18n.get( "google." + outcome + "_notice" ) );
     Dom.show( box , box.textContent !== "" );
     this.returned = outcome;

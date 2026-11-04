@@ -158,9 +158,9 @@ const Review = {
       const tile = Dom.el( "figure" , { class: "slide-tile" + ( slide.excluded ? " is-excluded" : "" ) , children: [
         frame,
         Dom.el( "figcaption" , { children: [
-          Dom.el( "span" , { class: "small-text" , text: Review.caption( slide ) } ),
+          Dom.el( "span" , { class: "small" , text: Review.caption( slide ) } ),
           Dom.el( "button" , {
-            class: "secondary small",
+            class: "btn btn-sm btn-outline-secondary",
             text: I18n.get( "review.view_button" ),
             attrs: { type: "button" },
             on: { click: function () { Review.showLarge( index ); } },
@@ -252,13 +252,40 @@ const Review = {
       } );
     };
     set( excluded );
+    const jobId = this.job.id;
+    const numbers = changing.map( function ( index ) { return slides[ index ].n; } );
     try {
-      await Api.setSlidesExcluded( this.job.id , changing.map( function ( index ) { return slides[ index ].n; } ) , excluded );
+      await Api.setSlidesExcluded( jobId , numbers , excluded );
     } catch ( error ) {
       set( !excluded );
       throw error;
     }
+    this.recordExcluded( jobId , numbers , excluded );
     return changing.length;
+  },
+
+  // Ctrl+Z for a slide choice, from Review or after it has closed: the
+  // server is told either way, and the open grid follows.
+  recordExcluded( jobId , numbers , excluded ) {
+    const apply = async function ( value ) {
+      await Api.setSlidesExcluded( jobId , numbers , value );
+      Review.showExcluded( jobId , numbers , value );
+    };
+    Undo.record( {
+      label: I18n.get( "undo.slides" ),
+      merge: "review-slides-" + jobId + "-" + numbers.join( "," ),
+      undo: function () { return apply( !excluded ); },
+      redo: function () { return apply( excluded ); },
+    } );
+  },
+
+  showExcluded( jobId , numbers , excluded ) {
+    if ( !this.job || this.job.id !== jobId || !Dom.get( "review-dialog" ).open ) return;
+    this.job.slides.forEach( function ( slide , index ) {
+      if ( numbers.indexOf( slide.n ) < 0 ) return;
+      slide.excluded = excluded;
+      Review.paint( index );
+    } );
   },
 
   async setSelectedExcluded( excluded ) {
@@ -295,6 +322,7 @@ const Review = {
     this.paint( index );
     try {
       await Api.setExcluded( this.job.id , slide.n , next );
+      this.recordExcluded( this.job.id , [ slide.n ] , next );
     } catch ( error ) {
       slide.excluded = !next;
       this.paint( index );
@@ -386,19 +414,33 @@ const Review = {
     this.busy = true;
     this.paintCrop();
     Dom.text( Dom.get( "review-crop-status" ) , I18n.get( "review.crop_applying" ) );
+    const jobId = this.job.id;
+    const previous = this.job.crop || null;
+    const next = whole ? null : box;
     try {
-      const job = await Api.setCrop( this.job.id , whole ? null : box );
-      this.job = job;
-      this.draft = null;
-      this.note = "";
-      this.renderGrid();
-      this.say( I18n.get( job.crop ? "review.saved_crop" : "review.saved_uncrop" ) );
+      this.showCrop( await Api.setCrop( jobId , next ) );
+      const apply = async function ( value ) { Review.showCrop( await Api.setCrop( jobId , value ) ); };
+      Undo.record( {
+        label: I18n.get( "undo.crop" ),
+        undo: function () { return apply( previous ); },
+        redo: function () { return apply( next ); },
+      } );
     } catch ( error ) {
       this.say( I18n.format( "review.save_failed" , { error: error.message } ) , true );
     } finally {
       this.busy = false;
       this.paintCrop();
     }
+  },
+
+  showCrop( job ) {
+    if ( !this.job || this.job.id !== job.id ) return;
+    this.job = job;
+    this.draft = null;
+    this.note = "";
+    this.renderGrid();
+    this.say( I18n.get( job.crop ? "review.saved_crop" : "review.saved_uncrop" ) );
+    this.paintCrop();
   },
 
   // --- Full size ----------------------------------------------------------

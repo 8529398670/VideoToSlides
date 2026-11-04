@@ -14,7 +14,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from typing import Any, Callable
 
-from app.core.db import BUCKET_COMBINED, Record, Store
+from app.core.db import BUCKET_COMBINED, BUCKET_USERS, Record, Store
 from app.models import from_iso, to_iso, utc_now
 from app.models.jobs import EXPORT_DONE, EXPORT_FAILED, EXPORT_GSLIDES, EXPORT_WORKING, ERROR_MAX, clean_title
 
@@ -79,6 +79,18 @@ def list_for_user(store: Store, user_id: int) -> list[Combined]:
 
 def find(store: Store, user_id: int, batch: str) -> Combined | None:
     return next((combo for combo in list_for_user(store, user_id) if combo.batch == batch), None)
+
+
+def purge_orphaned(store: Store) -> list[int]:
+    """Remove the records of decks whose account is gone, and return their
+    ids so the caller can remove the files."""
+    gone: list[int] = []
+    with store.transaction() as tx:
+        for combined_id, record in tx.all(BUCKET_COMBINED):
+            if tx.get(BUCKET_USERS, record["user_id"]) is None:
+                tx.delete(BUCKET_COMBINED, combined_id)
+                gone.append(combined_id)
+    return gone
 
 
 def delete(store: Store, combined_id: int) -> None:

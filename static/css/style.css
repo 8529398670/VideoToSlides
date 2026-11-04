@@ -1,282 +1,242 @@
 /*
-  Mobile-first: the base rules describe a narrow screen, and the min-width
-  blocks at the bottom add what a wider one can afford. Writing it the other
-  way round means phones download and then override desktop layout, which is
-  the common cause of a "responsive" page that still feels wrong on a phone.
+  Bootstrap 5 (/vendor/bootstrap.min.css) does the layout, components and
+  utilities. This file is only what Bootstrap does not: this app's colours,
+  the sidebar shell, and a few touch-friendliness rules. Reach for a utility
+  class in the markup before adding a rule here.
 
-  Light is the default and stays the default. Dark is opt-in via
-  <html data-theme="dark"> rather than prefers-color-scheme, so the app looks
-  the same for everyone unless someone deliberately switches it.
+  Light is the default and stays the default. Dark is Bootstrap's opt-in
+  <html data-bs-theme="dark">, set only by theme.js when someone picks it --
+  never prefers-color-scheme, so the app looks the same for everyone unless
+  they deliberately switch.
+
+  Colours: the --app-* tokens below are the only place to change them. A
+  theme preset overrides them as inline variables on <html> (theme.js), and
+  the block after them hands them on to Bootstrap's own variables. Bootstrap
+  compiles some colours straight into components (.btn-primary, focus rings),
+  so those are re-pointed explicitly further down.
 */
 
 :root {
-  color-scheme: light;
-
-  --fg: #16191d;
-  --fg-muted: #5b6472;
-  --bg: #f7f8fa;
-  --card-bg: #ffffff;
-  --border: #dfe3e8;
-  --accent: #1f5fd6;
-  --accent-fg: #ffffff;
-  --ok-bg: #e7f6ec;
-  --ok-fg: #14562c;
-  --warn-bg: #fdf3e2;
-  --warn-fg: #7a4b06;
-  --error-bg: #fdecec;
-  --error-fg: #8a1c1c;
-
-  --info-bg: #e8effc;
-  --info-fg: #1b4594;
-  --tile-bg: #eef1f5;
-  --backdrop: rgba(15, 18, 22, 0.45);
-
-  --radius: 10px;
-  --gap: 1rem;
+  --app-accent: #1f5fd6;
+  --app-accent-fg: #ffffff;
+  --app-bg: #f7f8fa;
+  --app-surface: #ffffff;
+  --app-border: #dfe3e8;
+  --app-sidebar-width: 15rem;
+  --app-navbar-height: 4rem;
 }
 
-[data-theme="dark"] {
-  color-scheme: dark;
-
-  --fg: #e8eaed;
-  --fg-muted: #9aa3b0;
-  --bg: #101215;
-  --card-bg: #191c21;
-  --border: #2c3138;
-  --accent: #6ea0ff;
-  --accent-fg: #0b0d10;
-  --ok-bg: #12301d;
-  --ok-fg: #94d9ab;
-  --warn-bg: #33270f;
-  --warn-fg: #e8c37a;
-  --error-bg: #351717;
-  --error-fg: #f0a3a3;
-  --info-bg: #15233d;
-  --info-fg: #a9c4ff;
-  --tile-bg: #22262c;
-  --backdrop: rgba(0, 0, 0, 0.6);
+:root[data-bs-theme="dark"] {
+  --app-accent: #6ea0ff;
+  --app-accent-fg: #0b0d10;
+  --app-bg: #101215;
+  --app-surface: #191c21;
+  --app-border: #2c3138;
 }
 
-*, *::before, *::after { box-sizing: border-box; }
+/* Both selectors, because Bootstrap sets these on [data-bs-theme=dark] too. */
+:root, :root[data-bs-theme="dark"] {
+  --bs-primary: var(--app-accent);
+  --bs-link-color: var(--app-accent);
+  --bs-link-hover-color: color-mix(in srgb, var(--app-accent) 80%, var(--bs-body-color));
+  --bs-body-bg: var(--app-bg);
+  --bs-border-color: var(--app-border);
+  --bs-border-color-translucent: var(--app-border);
+}
 
-/* `hidden` must win over any display rule below (a flex label, a grid),
-   or i18n and the scripts could not switch an element off. */
+/* Bootstrap draws links from an -rgb triple, which a hex token cannot fill. */
+a:not([class]) { color: var(--app-accent); }
+a:not([class]):hover { color: var(--bs-link-hover-color); }
+
+.btn-primary {
+  --bs-btn-color: var(--app-accent-fg);
+  --bs-btn-bg: var(--app-accent);
+  --bs-btn-border-color: var(--app-accent);
+  --bs-btn-hover-color: var(--app-accent-fg);
+  --bs-btn-hover-bg: color-mix(in srgb, var(--app-accent) 85%, #000);
+  --bs-btn-hover-border-color: color-mix(in srgb, var(--app-accent) 85%, #000);
+  --bs-btn-active-color: var(--app-accent-fg);
+  --bs-btn-active-bg: color-mix(in srgb, var(--app-accent) 75%, #000);
+  --bs-btn-active-border-color: color-mix(in srgb, var(--app-accent) 75%, #000);
+  --bs-btn-disabled-color: var(--app-accent-fg);
+  --bs-btn-disabled-bg: var(--app-accent);
+  --bs-btn-disabled-border-color: var(--app-accent);
+}
+.btn-outline-primary {
+  --bs-btn-color: var(--app-accent);
+  --bs-btn-border-color: var(--app-accent);
+  --bs-btn-hover-color: var(--app-accent-fg);
+  --bs-btn-hover-bg: var(--app-accent);
+  --bs-btn-hover-border-color: var(--app-accent);
+  --bs-btn-active-color: var(--app-accent-fg);
+  --bs-btn-active-bg: var(--app-accent);
+  --bs-btn-active-border-color: var(--app-accent);
+}
+.btn { --bs-btn-focus-box-shadow: 0 0 0 0.25rem color-mix(in srgb, var(--app-accent) 40%, transparent); }
+.form-control:focus, .form-select:focus {
+  border-color: color-mix(in srgb, var(--app-accent) 50%, var(--app-border));
+  box-shadow: 0 0 0 0.25rem color-mix(in srgb, var(--app-accent) 25%, transparent);
+}
+.nav-pills {
+  --bs-nav-pills-link-active-bg: var(--app-accent);
+  --bs-nav-pills-link-active-color: var(--app-accent-fg);
+}
+.card { --bs-card-bg: var(--app-surface); --bs-card-border-color: var(--app-border); }
+.offcanvas-lg { --bs-offcanvas-bg: var(--app-surface); }
+.app-navbar { background: var(--app-surface); }
+
+/* The hidden attribute loses to Bootstrap's display utilities (.d-flex and
+   friends are !important and come later), so make it win again: app code
+   shows and hides whole sections with it. */
 [hidden] { display: none !important; }
 
-body {
-  margin: 0;
-  padding: 0;
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  font-size: 16px; /* 16px avoids iOS Safari zooming in on focused inputs */
-  line-height: 1.5;
-  color: var(--fg);
-  background: var(--bg);
-  -webkit-text-size-adjust: 100%;
-}
+/* Touch: 44px is the usual floor for a reliable tap target, and a 16px input
+   font stops iOS Safari zooming in on focus. Small buttons in table rows are
+   the one exception, or every row would be twice as tall. */
+.btn:not(.btn-sm) { min-height: 44px; }
+.form-control, .form-select { font-size: 1rem; min-height: 44px; background-color: var(--app-surface); }
+.app-icon-button { font-size: 1.5rem; line-height: 1; padding: 0.25rem 0.5rem; color: var(--bs-body-color); }
+.app-icon-button:hover, .app-icon-button:focus-visible { color: var(--app-accent); }
 
-h1 { font-size: 1.35rem; margin: 0; }
-h2 { font-size: 1.1rem; margin: 0 0 0.75rem; }
-p  { margin: 0 0 0.75rem; }
-
-.muted { color: var(--fg-muted); font-size: 0.9rem; }
-
-.app-header {
+/* The shell: navbar on top, then sidebar + content. The content column is
+   centred in whatever space is left -- beside the sidebar when signed in, the
+   whole width when signed out. On a phone the sidebar is an offcanvas panel
+   and the content is the whole width. */
+.app-main {
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  gap: 1rem;
   padding: 1rem;
-  background: var(--card-bg);
-  border-bottom: 1px solid var(--border);
-}
-
-.who { font-size: 0.9rem; color: var(--fg-muted); }
-
-main {
-  display: flex;
-  flex-direction: column;
-  gap: var(--gap);
-  padding: var(--gap);
-  max-width: 46rem;
+  width: 100%;
+  max-width: 60rem;
   margin: 0 auto;
-  width: 100%;
+  min-width: 0;
 }
-
-.card {
-  background: var(--card-bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 1rem;
-}
-
-/* Stacked by default so every control is full width and comfortably tappable
-   on a phone; the wide-screen block below turns this into a row. Each
-   label+input pair is wrapped in .field so the two move together when the
-   layout changes -- labels stay visible at every width, since a placeholder
-   disappears the moment someone starts typing and is not a label. */
-form {
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-  margin: 0 0 0.75rem;
-}
-
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-}
-
-label {
-  font-size: 0.85rem;
+.app-sidebar .nav-link { display: flex; align-items: center; gap: 0.6rem; }
+.app-sidebar .nav-link .bi { font-size: 1.1rem; }
+.nav-link-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.nav-link-sub { font-size: 0.8rem; opacity: 0.75; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-link-sub:empty { display: none; }
+.sidebar-heading {
+  margin: 1rem 0 0.25rem;
+  padding: 0 var(--bs-nav-link-padding-x);
+  font-size: 0.75rem;
   font-weight: 600;
-  color: var(--fg-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--bs-secondary-color);
+}
+.sidebar-group { display: flex; flex-direction: column; gap: 0.25rem; }
+
+/* A fixed height, so the sticky sidebar below knows where to start. */
+.app-navbar { height: var(--app-navbar-height); flex-wrap: nowrap; }
+
+@media (min-width: 992px) {
+  .app-shell { display: flex; align-items: flex-start; }
+  .app-sidebar {
+    flex: 0 0 var(--app-sidebar-width);
+    position: sticky;
+    top: var(--app-navbar-height);
+    height: calc(100vh - var(--app-navbar-height));
+    overflow-y: auto;
+    padding: 1rem 0.75rem;
+    border-right: 1px solid var(--app-border);
+  }
+  .app-main { padding: 1.5rem; }
+  /* The menu button folds the sidebar away; the content re-centres in the
+     full width. nav.js sets the class on <html>. */
+  .sidebar-collapsed .app-sidebar { display: none; }
 }
 
-input, select {
-  width: 100%;
-  padding: 0.6rem 0.7rem;
-  font: inherit;
-  color: var(--fg);
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-}
+/* One signed-in screen at a time; nav.js marks the one the hash names. */
+.view:not(.view-active) { display: none; }
 
-input:focus-visible, select:focus-visible, button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
+/* Tables sit on a card, so they take its colour, not the page's. */
+.table { --bs-table-bg: transparent; }
+.row-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+td .row-actions { flex-wrap: nowrap; }
+th { color: var(--bs-secondary-color); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.03em; font-weight: 600; }
 
-button {
-  /* 44px is the usual floor for a reliable touch target. */
+/* A login link or API key, with its copy button. The value wraps rather
+   than widening the page. */
+.link-box { display: flex; align-items: flex-start; gap: 0.5rem; }
+.link-box code { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; color: inherit; font-size: 0.85rem; }
+
+/* The Appearance screen's presets, each drawn in its own colours. */
+.theme-picker { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.theme-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  --bs-btn-active-bg: transparent;
+  --bs-btn-active-color: var(--app-accent);
+  --bs-btn-active-border-color: var(--app-accent);
+}
+.theme-choice.active { border-width: 2px; }
+.theme-swatch {
+  --swatch-bg: #f7f8fa;
+  --swatch-accent: #1f5fd6;
+  width: 1.1rem;
+  height: 1.1rem;
+  border-radius: 50%;
+  border: 1px solid var(--app-border);
+  background: linear-gradient(135deg, var(--swatch-bg) 50%, var(--swatch-accent) 50%);
+}
+.theme-swatch-dark { --swatch-bg: #101215; --swatch-accent: #6ea0ff; }
+
+/* The Logs screen: one <details> per day, a compact table inside. */
+.log-days { display: flex; flex-direction: column; gap: 0.5rem; }
+.log-day { border: 1px solid var(--app-border); border-radius: var(--bs-border-radius); background: var(--app-surface); }
+.log-day-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  padding: 0.6rem 0.9rem;
   min-height: 44px;
-  padding: 0.6rem 1rem;
-  font: inherit;
-  font-weight: 600;
-  color: var(--accent-fg);
-  background: var(--accent);
-  border: 1px solid transparent;
-  border-radius: 8px;
   cursor: pointer;
 }
-
-button.secondary {
-  color: var(--fg);
-  background: transparent;
-  border-color: var(--border);
-}
-
-button.danger {
-  color: var(--error-fg);
-  background: var(--error-bg);
-  border-color: var(--error-fg);
-}
-
-button.small {
-  min-height: 36px;
-  padding: 0.35rem 0.6rem;
-  font-size: 0.85rem;
-}
-
-.notice {
-  padding: 0.6rem 0.75rem;
-  border-radius: 8px;
-  font-size: 0.9rem;
-}
-
-.notice-ok    { background: var(--ok-bg);    color: var(--ok-fg); }
-.notice-warn  { background: var(--warn-bg);  color: var(--warn-fg); }
-.notice-error { background: var(--error-bg); color: var(--error-fg); }
-
-.notice-link {
-  background: var(--bg);
-  border: 1px dashed var(--accent);
-  padding: 0.75rem;
-  border-radius: 8px;
-}
-
-.notice-link code {
-  display: block;
-  margin: 0.5rem 0;
-  padding: 0.5rem;
-  background: var(--card-bg);
-  border: 1px solid var(--border);
-  border-radius: 6px;
+.log-day[open] > .log-day-summary { border-bottom: 1px solid var(--app-border); }
+.log-day-date { font-weight: 600; }
+.log-day-meta { color: var(--bs-secondary-color); font-size: 0.875rem; }
+.log-day-body { padding: 0.75rem 0.9rem; }
+.log-table { font-size: 0.85rem; }
+.log-row { cursor: pointer; }
+.log-what { overflow-wrap: anywhere; font-family: var(--bs-font-monospace); }
+.log-json {
+  margin: 0;
+  max-height: 24rem;
+  overflow: auto;
   font-size: 0.8rem;
-  /* A login link is long and unbreakable; without this it forces the whole
-     page to scroll sideways on a phone. */
-  word-break: break-all;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: inherit;
 }
 
-/* Tables do not reflow. Rather than fight that, let this one scroll inside
-   its own box so it never widens the page itself. */
-.table-scroll {
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-}
-
-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
-
-th, td {
-  text-align: left;
-  padding: 0.5rem 0.6rem;
-  border-bottom: 1px solid var(--border);
-  white-space: nowrap;
-}
-
-th { color: var(--fg-muted); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.03em; }
-
-td .row-actions { display: flex; gap: 0.4rem; }
-
-.small-text { font-size: 0.85rem; }
-
-/* --- header: title (home) on the left, icon buttons on the right ------- */
-
-.brand { color: inherit; text-decoration: none; min-width: 0; }
-.brand:hover h1 { color: var(--accent); }
-
-.header-actions { display: flex; align-items: center; gap: 0.4rem; }
-
-.icon-button {
-  display: inline-flex;
+/* The Settings screen: one fieldset per config.yaml section. The help text
+   is defaults.yaml's comments; pre-wrap keeps the indentation of examples. */
+.settings-section { border-top: 1px solid var(--app-border); padding-top: 1rem; margin-bottom: 1.25rem; }
+.settings-section legend { font-family: var(--bs-font-monospace); }
+.settings-key { margin-bottom: 1.1rem; max-width: 46rem; }
+.settings-label { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.settings-label code { color: inherit; font-size: 0.95rem; }
+.settings-help { white-space: pre-wrap; overflow-wrap: anywhere; }
+.settings-key .form-text code { color: inherit; }
+.settings-dirty { border-color: var(--app-accent); box-shadow: inset 3px 0 0 var(--app-accent); }
+.form-check-input.settings-dirty { box-shadow: 0 0 0 0.2rem color-mix(in srgb, var(--app-accent) 35%, transparent); }
+.settings-key .invalid-feedback { display: block; }
+.settings-key .invalid-feedback:empty { display: none; }
+.settings-actions {
+  position: sticky;
+  bottom: 0;
   align-items: center;
-  justify-content: center;
-  width: 44px;
-  min-height: 44px;
-  padding: 0;
-  color: var(--fg);
-  background: transparent;
-  border: 1px solid var(--border);
-  border-radius: 999px;
+  padding: 0.75rem 0;
+  background: var(--app-surface);
+  border-top: 1px solid var(--app-border);
 }
 
-.icon-button:hover { border-color: var(--accent); color: var(--accent); }
-.icon-button.is-active { color: var(--accent-fg); background: var(--accent); border-color: var(--accent); }
-
-.appearance-row { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
-
-.button-row { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-
-/* Links that do what a button does (downloads, "open in Google Slides"). */
-a.button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 36px;
-  padding: 0.35rem 0.7rem;
-  font-size: 0.85rem;
-  font-weight: 600;
-  color: var(--fg);
-  text-decoration: none;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-}
-
-a.button:hover, button.secondary:hover { border-color: var(--accent); }
-button:disabled { opacity: 0.55; cursor: not-allowed; }
-
-.view { display: flex; flex-direction: column; gap: var(--gap); }
-.view[hidden] { display: none; }
+/* The app's own screens. Only what Bootstrap has no component for lives below:
+   the drop zone, the job rows, the dialogs, the slide grid, the crop editor. */
 
 /* --- add videos ---------------------------------------------------------- */
 
@@ -287,17 +247,17 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
   text-align: center;
   gap: 0.25rem;
   padding: 1.5rem 1rem;
-  border: 2px dashed var(--border);
-  border-radius: var(--radius);
-  background: var(--bg);
+  border: 2px dashed var(--app-border);
+  border-radius: var(--bs-border-radius-lg);
+  background: var(--app-bg);
   transition: border-color 120ms, background 120ms;
 }
 
-.drop-zone:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.drop-zone:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; }
 
 .drop-zone.is-over {
-  border-color: var(--accent);
-  background: var(--info-bg);
+  border-color: var(--app-accent);
+  background: var(--bs-primary-bg-subtle);
 }
 
 .drop-title { font-weight: 600; font-size: 1.05rem; margin: 0; }
@@ -318,12 +278,12 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
   flex-direction: column;
   gap: 0.35rem;
   padding: 0.6rem 0.75rem;
-  border: 1px solid var(--border);
+  border: 1px solid var(--app-border);
   border-radius: 8px;
 }
 
-.upload-row.is-done { border-color: var(--ok-fg); }
-.upload-row.is-failed { border-color: var(--error-fg); }
+.upload-row.is-done { border-color: var(--bs-success-text-emphasis); }
+.upload-row.is-failed { border-color: var(--bs-danger-text-emphasis); }
 
 .upload-name, .upload-foot {
   display: flex;
@@ -341,13 +301,13 @@ progress {
   border: 0;
   border-radius: 999px;
   overflow: hidden;
-  background: var(--tile-bg);
+  background: var(--bs-tertiary-bg);
   appearance: none;
   -webkit-appearance: none;
 }
-progress::-webkit-progress-bar { background: var(--tile-bg); }
-progress::-webkit-progress-value { background: var(--accent); border-radius: 999px; }
-progress::-moz-progress-bar { background: var(--accent); border-radius: 999px; }
+progress::-webkit-progress-bar { background: var(--bs-tertiary-bg); }
+progress::-webkit-progress-value { background: var(--app-accent); border-radius: 999px; }
+progress::-moz-progress-bar { background: var(--app-accent); border-radius: 999px; }
 
 .youtube-form { margin-top: 1rem; }
 
@@ -362,8 +322,8 @@ progress::-moz-progress-bar { background: var(--accent); border-radius: 999px; }
   flex-direction: column;
   gap: 0.75rem;
   padding: 0.75rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border: 1px solid var(--app-border);
+  border-radius: var(--bs-border-radius-lg);
   min-width: 0;
 }
 
@@ -375,8 +335,8 @@ progress::-moz-progress-bar { background: var(--accent); border-radius: 999px; }
   min-height: 0;
   padding: 0;
   overflow: hidden;
-  background: var(--tile-bg);
-  border: 1px solid var(--border);
+  background: var(--bs-tertiary-bg);
+  border: 1px solid var(--app-border);
   border-radius: 6px;
 }
 
@@ -392,27 +352,14 @@ progress::-moz-progress-bar { background: var(--accent); border-radius: 999px; }
 .job-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.25rem; }
 .job-gslides { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
 
-.job .notice { margin: 0; }
-.job-body > a.button { align-self: flex-start; }
+.job .alert { margin: 0; padding: 0.5rem 0.75rem; }
+.job-body > a.btn { align-self: flex-start; }
 
-.badge {
-  display: inline-block;
-  padding: 0.1rem 0.55rem;
-  border-radius: 999px;
-  font-size: 0.8rem;
-  font-weight: 600;
-  background: var(--info-bg);
-  color: var(--info-fg);
-}
 
-.badge-ready     { background: var(--ok-bg);    color: var(--ok-fg); }
-.badge-failed    { background: var(--error-bg); color: var(--error-fg); }
-.badge-cancelled { background: var(--tile-bg);  color: var(--fg-muted); }
-.badge-queued    { background: var(--tile-bg);  color: var(--fg-muted); }
 
 .batch {
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border: 1px solid var(--app-border);
+  border-radius: var(--bs-border-radius-lg);
   padding: 0.75rem;
   display: flex;
   flex-direction: column;
@@ -423,7 +370,7 @@ progress::-moz-progress-bar { background: var(--accent); border-radius: 999px; }
 .batch-head h3 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
 
 /* The accordion header: the whole title area opens and closes the batch. */
-button.batch-toggle {
+.batch-toggle {
   flex: 1 1 14rem;
   min-width: 0;
   display: flex;
@@ -431,20 +378,20 @@ button.batch-toggle {
   gap: 0.6rem;
   padding: 0.25rem 0.25rem;
   text-align: left;
-  color: var(--fg);
+  color: var(--bs-body-color);
   background: transparent;
   border: 0;
   font-weight: 400;
 }
-button.batch-toggle:hover h3 { color: var(--accent); }
+.batch-toggle:hover h3 { color: var(--app-accent); }
 /* Drawn with two borders: points right when closed, down when open. */
 .batch-chevron {
   flex: none;
   width: 0.55rem;
   height: 0.55rem;
   margin: 0 0.3rem 0 0.2rem;
-  border-right: 2px solid var(--fg-muted);
-  border-bottom: 2px solid var(--fg-muted);
+  border-right: 2px solid var(--bs-secondary-color);
+  border-bottom: 2px solid var(--bs-secondary-color);
   transform: rotate(-45deg);
   transition: transform 0.15s ease;
 }
@@ -459,8 +406,6 @@ button.batch-toggle:hover h3 { color: var(--accent); }
 .batch-combined > p { margin: 0; }
 
 /* The combine dialog's reorderable list. */
-/* .field grows sideways in inline forms; in this column it must not grow. */
-.dialog .field { flex: none; }
 .combine-order-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
 .combine-order-head p { margin: 0; }
 .combine-list {
@@ -478,39 +423,39 @@ button.batch-toggle:hover h3 { color: var(--accent); }
   align-items: center;
   gap: 0.5rem;
   padding: 0.3rem 0.4rem;
-  border: 1px solid var(--border);
+  border: 1px solid var(--app-border);
   border-radius: 8px;
-  background: var(--card-bg);
+  background: var(--app-surface);
 }
 .combine-item.is-dragging { opacity: 0.4; }
-.combine-item.is-left-out .combine-name { color: var(--fg-muted); text-decoration: line-through; }
-.combine-handle { cursor: grab; color: var(--fg-muted); padding: 0 0.2rem; user-select: none; font-size: 1.1rem; line-height: 1; }
-.combine-item input { width: 1.2rem; height: 1.2rem; margin: 0; flex: none; accent-color: var(--accent); }
+.combine-item.is-left-out .combine-name { color: var(--bs-secondary-color); text-decoration: line-through; }
+.combine-handle { cursor: grab; color: var(--bs-secondary-color); padding: 0 0.2rem; user-select: none; font-size: 1.1rem; line-height: 1; }
+.combine-item input { width: 1.2rem; height: 1.2rem; margin: 0; flex: none; accent-color: var(--app-accent); }
 .combine-name { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
 .combine-name span:first-child { overflow-wrap: anywhere; font-size: 0.9rem; }
-.combine-item button.small { min-height: 32px; min-width: 32px; padding: 0.2rem 0.4rem; }
+.combine-item .btn-sm { min-height: 32px; min-width: 32px; padding: 0.2rem 0.4rem; }
 .batch .job { border-style: dashed; }
 
 /* --- dialogs: the export prompt and the review grid ---------------------- */
 
 dialog {
-  color: var(--fg);
-  background: var(--card-bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  color: var(--bs-body-color);
+  background: var(--app-surface);
+  border: 1px solid var(--app-border);
+  border-radius: var(--bs-border-radius-lg);
   padding: 1.25rem;
   width: min(32rem, calc(100vw - 2rem));
   max-height: calc(100vh - 2rem);
 }
 
-dialog::backdrop { background: var(--backdrop); }
+dialog::backdrop { background: rgba(15, 18, 22, 0.45); }
 
 .dialog-wide { width: min(64rem, calc(100vw - 2rem)); }
 
 .dialog form { margin: 0; display: flex; flex-direction: column; align-items: stretch; gap: 0.75rem; }
 
 .choices {
-  border: 1px solid var(--border);
+  border: 1px solid var(--app-border);
   border-radius: 8px;
   padding: 0.75rem;
   margin: 0;
@@ -520,7 +465,7 @@ dialog::backdrop { background: var(--backdrop); }
   align-items: flex-start;
 }
 
-.choices legend { font-size: 0.85rem; font-weight: 600; color: var(--fg-muted); padding: 0 0.25rem; }
+.choices legend { font-size: 0.85rem; font-weight: 600; color: var(--bs-secondary-color); padding: 0 0.25rem; }
 
 label.choice {
   display: flex;
@@ -528,14 +473,14 @@ label.choice {
   gap: 0.6rem;
   font-size: 1rem;
   font-weight: 500;
-  color: var(--fg);
+  color: var(--bs-body-color);
   min-height: 36px;
   cursor: pointer;
 }
 
 label.choice.choice-sub { margin-left: 1.8rem; font-size: 0.9rem; font-weight: 400; min-height: 28px; }
 
-label.choice input { width: 1.2rem; height: 1.2rem; margin: 0; accent-color: var(--accent); }
+label.choice input { width: 1.2rem; height: 1.2rem; margin: 0; accent-color: var(--app-accent); }
 
 .choices p { margin: 0; }
 
@@ -562,13 +507,13 @@ label.choice input { width: 1.2rem; height: 1.2rem; margin: 0; accent-color: var
   align-items: center;
   gap: 0.5rem 0.75rem;
   padding: 0.5rem 0.75rem;
-  border: 1px solid var(--border);
+  border: 1px solid var(--app-border);
   border-radius: 8px;
 }
 
-.review-toolbar .button-row { margin-left: auto; }
+.review-toolbar .row-actions { margin-left: auto; }
 .review-tool-label { font-weight: 600; }
-#review-crop-status.is-draft { color: var(--warn-fg); background: var(--warn-bg); padding: 0.1rem 0.5rem; border-radius: 999px; }
+#review-crop-status.is-draft { color: var(--bs-warning-text-emphasis); background: var(--bs-warning-bg-subtle); padding: 0.1rem 0.5rem; border-radius: 999px; }
 
 .slide-grid {
   user-select: none;
@@ -588,8 +533,8 @@ label.choice input { width: 1.2rem; height: 1.2rem; margin: 0; accent-color: var
   padding: 0;
   overflow: hidden;
   aspect-ratio: 16 / 9;
-  background: var(--tile-bg);
-  border: 2px solid var(--border);
+  background: var(--bs-tertiary-bg);
+  border: 2px solid var(--app-border);
   border-radius: 8px;
   cursor: pointer;
 }
@@ -621,17 +566,17 @@ label.choice input { width: 1.2rem; height: 1.2rem; margin: 0; accent-color: var
   border-radius: 50%;
   font-size: 0.9rem;
   font-weight: 700;
-  color: var(--accent-fg);
-  background: var(--accent);
+  color: var(--app-accent-fg);
+  background: var(--app-accent);
 }
 
-.slide-tile.is-selected .tile-image { border-color: var(--accent); outline: 3px solid var(--accent); outline-offset: 1px; }
-.slide-tile.is-selected .tile-image::after { content: ""; position: absolute; inset: 0; background: var(--accent); opacity: 0.12; }
+.slide-tile.is-selected .tile-image { border-color: var(--app-accent); outline: 3px solid var(--app-accent); outline-offset: 1px; }
+.slide-tile.is-selected .tile-image::after { content: ""; position: absolute; inset: 0; background: var(--app-accent); opacity: 0.12; }
 .slide-tile.is-selected .tile-check { display: block; z-index: 1; }
-.slide-tile.is-selected figcaption .small-text { color: var(--accent); font-weight: 600; }
+.slide-tile.is-selected figcaption .small-text { color: var(--app-accent); font-weight: 600; }
 
-.review-feedback { margin: 0; padding: 0.4rem 0.75rem; border-radius: 8px; color: var(--ok-fg); background: var(--ok-bg); }
-.review-feedback.is-error { color: var(--error-fg); background: var(--error-bg); }
+.review-feedback { margin: 0; padding: 0.4rem 0.75rem; border-radius: 8px; color: var(--bs-success-text-emphasis); background: var(--bs-success-bg-subtle); }
+.review-feedback.is-error { color: var(--bs-danger-text-emphasis); background: var(--bs-danger-bg-subtle); }
 
 .tile-badge {
   display: none;
@@ -641,15 +586,15 @@ label.choice input { width: 1.2rem; height: 1.2rem; margin: 0; accent-color: var
   padding: 0.05rem 0.45rem;
   border-radius: 999px;
   font-size: 0.75rem;
-  color: var(--error-fg);
-  background: var(--error-bg);
+  color: var(--bs-danger-text-emphasis);
+  background: var(--bs-danger-bg-subtle);
 }
 
-.slide-tile.is-excluded .tile-image { border-color: var(--border); border-style: dashed; }
+.slide-tile.is-excluded .tile-image { border-color: var(--app-border); border-style: dashed; }
 .slide-tile.is-excluded .tile-image img { opacity: 0.35; filter: grayscale(1); }
 .slide-tile.is-excluded .tile-badge { display: inline-block; }
 
-.slide-tile figcaption { display: flex; justify-content: space-between; align-items: center; gap: 0.25rem; color: var(--fg-muted); }
+.slide-tile figcaption { display: flex; justify-content: space-between; align-items: center; gap: 0.25rem; color: var(--bs-secondary-color); }
 
 /* The lightbox stays dark in both themes: it is a picture viewer. */
 .lightbox {
@@ -690,7 +635,7 @@ label.choice input { width: 1.2rem; height: 1.2rem; margin: 0; accent-color: var
   gap: 0.5rem;
 }
 
-.lightbox-bar button { color: #f2f3f5; background: rgba(255, 255, 255, 0.12); border-color: rgba(255, 255, 255, 0.2); }
+.lightbox-bar .btn { color: #f2f3f5; background: rgba(255, 255, 255, 0.12); border-color: rgba(255, 255, 255, 0.2); }
 .lightbox-bar span { min-width: 6rem; text-align: center; font-size: 0.9rem; }
 
 /* Drawing the crop. The stage wraps the picture exactly, so the rectangle's
@@ -740,19 +685,19 @@ label.choice input { width: 1.2rem; height: 1.2rem; margin: 0; accent-color: var
 .crop-handle[data-handle="w"]  { left: 0; top: 50%; cursor: ew-resize; }
 
 .crop-size { font-variant-numeric: tabular-nums; color: #c9ced6; }
-.lightbox-bar button.crop-done { background: #ffd23f; color: #1a1a1a; border-color: #ffd23f; font-weight: 600; }
-.lightbox-bar button.crop-done:disabled { opacity: 0.5; }
+.lightbox-bar .btn.crop-done { background: #ffd23f; color: #1a1a1a; border-color: #ffd23f; font-weight: 600; }
+.lightbox-bar .btn.crop-done:disabled { opacity: 0.5; }
 .crop-hint { margin: 0; max-width: 46rem; text-align: center; color: #c9ced6; }
 
 /* --- Google Slides setup steps -------------------------------------------- */
 
 .setup-steps { margin: 0 0 0.75rem; padding-left: 1.3rem; display: flex; flex-direction: column; gap: 0.6rem; }
-.setup-steps a { color: var(--accent); }
+.setup-steps a { color: var(--app-accent); }
 .copy-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin-top: 0.3rem; }
 .copy-line code {
   padding: 0.3rem 0.5rem;
-  background: var(--bg);
-  border: 1px solid var(--border);
+  background: var(--app-bg);
+  border: 1px solid var(--app-border);
   border-radius: 6px;
   font-size: 0.8rem;
   word-break: break-all;
@@ -760,8 +705,8 @@ label.choice input { width: 1.2rem; height: 1.2rem; margin: 0; accent-color: var
 
 /* --- settings ------------------------------------------------------------- */
 
-.settings-form { display: flex; flex-direction: column; align-items: stretch; gap: var(--gap); margin: 0; }
-#settings-groups { display: flex; flex-direction: column; gap: var(--gap); }
+.app-settings-form { display: flex; flex-direction: column; align-items: stretch; gap: 1rem; margin: 0; }
+#app-settings-groups { display: flex; flex-direction: column; gap: 1rem; }
 .settings-group h2 { margin-bottom: 0.25rem; }
 
 .setting-row {
@@ -769,21 +714,21 @@ label.choice input { width: 1.2rem; height: 1.2rem; margin: 0; accent-color: var
   flex-direction: column;
   gap: 0.5rem;
   padding: 0.75rem 0;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--app-border);
 }
 
 .setting-row:first-of-type { border-top: 0; }
-.setting-row.is-dirty { box-shadow: inset 3px 0 0 var(--accent); padding-left: 0.6rem; }
-.setting-text label { color: var(--fg); font-size: 0.95rem; }
+.setting-row.is-dirty { box-shadow: inset 3px 0 0 var(--app-accent); padding-left: 0.6rem; }
+.setting-text label { color: var(--bs-body-color); font-size: 0.95rem; }
 .setting-text p { margin: 0.15rem 0 0; }
 .setting-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 0.25rem; }
-.setting-meta button.small { min-height: 28px; padding: 0.1rem 0.5rem; }
-.setting-input input[type="checkbox"] { width: 1.3rem; height: 1.3rem; accent-color: var(--accent); }
+.setting-meta .btn-sm { min-height: 28px; padding: 0.1rem 0.5rem; }
+.setting-input input[type="checkbox"] { width: 1.3rem; height: 1.3rem; accent-color: var(--app-accent); }
 .setting-input input[type="number"] { max-width: 10rem; }
 .redirect-box { display: flex; flex-direction: column; gap: 0.3rem; margin: 0.25rem 0 0.5rem; }
 
 /* Save stays reachable at the bottom of a long page. */
-.settings-bar {
+.app-settings-bar {
   position: sticky;
   bottom: 0;
   display: flex;
@@ -792,44 +737,32 @@ label.choice input { width: 1.2rem; height: 1.2rem; margin: 0; accent-color: var
   align-items: center;
   gap: 0.5rem;
   padding: 0.75rem 1rem;
-  background: var(--card-bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  background: var(--app-surface);
+  border: 1px solid var(--app-border);
+  border-radius: var(--bs-border-radius-lg);
   box-shadow: 0 -4px 12px rgba(0, 0, 0, 0.06);
 }
 
-.settings-bar span { margin-right: auto; }
+.app-settings-bar span { margin-right: auto; }
 
-a.button.primary { color: var(--accent-fg); background: var(--accent); border-color: transparent; }
+/* Bootstrap's h2 is page-sized; a dialog's title is not. */
+.dialog h2 { font-size: 1.25rem; }
+.youtube-form + p { margin-top: 0.5rem; }
+
+/* Bootstrap's reboot floats a legend and sizes it like a heading. */
+.choices legend { float: none; width: auto; }
+
+/* A screen of several cards: .view itself must stay free of display utilities,
+   which would beat .view:not(.view-active). */
+.view-stack > * + * { margin-top: 1rem; }
+
+/* Tiles that are <button>s for the keyboard's sake, not to look like one. */
+.job-thumb, .tile-image, .batch-toggle { font: inherit; color: inherit; }
+
+/* A toast shown over a modal <dialog> sits inside it. */
+dialog .toast-container { z-index: 1; }
 
 @media (min-width: 40rem) {
-  .app-header {
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-    padding: 1rem 1.5rem;
-  }
-
-  h1 { font-size: 1.5rem; }
-
-  /* Enough room now to put a short form on one line. align-items: end keeps
-     the button's baseline with the inputs rather than their labels. */
-  form {
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: end;
-    gap: 0.75rem;
-  }
-
-  /* Only now that the form is a row does a horizontal flex basis mean
-     anything -- setting it on the column layout would stretch each field to
-     12rem tall instead of wide. */
-  .field { flex: 1 1 12rem; }
-
-  form > button { flex: 0 0 auto; }
-
-  td, th { white-space: normal; }
-
   .job { flex-direction: row; }
 
   .setting-row { flex-direction: row; justify-content: space-between; align-items: flex-start; gap: 1.5rem; }
@@ -842,10 +775,8 @@ a.button.primary { color: var(--accent-fg); background: var(--accent); border-co
   .review-head { flex-direction: row; justify-content: space-between; align-items: flex-start; }
 
   .slide-grid { grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); }
-
-  main { max-width: 52rem; }
 }
 
 /* Settings: the CPU cores slider and its readout. */
 .cores-input { display: flex; flex-direction: column; gap: 0.25rem; min-width: min(16rem, 100%); }
-.cores-slider { width: 100%; padding: 0; border: 0; background: transparent; accent-color: var(--accent); }
+.cores-slider { width: 100%; padding: 0; border: 0; background: transparent; accent-color: var(--app-accent); }

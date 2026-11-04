@@ -40,6 +40,8 @@ mimetypes.add_type("application/json", ".map")
 mimetypes.add_type("application/manifest+json", ".webmanifest")
 mimetypes.add_type("application/yaml", ".yaml")
 mimetypes.add_type("application/yaml", ".yml")
+mimetypes.add_type("font/woff2", ".woff2")
+mimetypes.add_type("font/woff", ".woff")
 
 
 def has_dot_dot(request_path: str) -> bool:
@@ -69,7 +71,7 @@ class StaticServer:
 
         Every file this server sends comes through here, the index.html
         fallback included -- a path built by hand and served without this
-        check is how a symlinked static/index.html pointing at ../config.yaml
+        check is how a symlinked static/index.html pointing at ../config/config.yaml
         would reach a visitor. Static content should still be writable only by
         whoever deploys the app: the check runs before the read, so a writer
         able to swap a file for a symlink between the two could still win."""
@@ -118,9 +120,10 @@ class StaticServer:
         return await self._send(request, path)
 
     async def serve_login_page(self, request: Request) -> Response:
-        """A login link opens the ordinary app page, which sees the /login/
-        path and asks the person to confirm -- nothing is redeemed by the GET.
-        See app/routes/auth.py."""
+        """A login link (or an invite link) opens the ordinary app page,
+        which sees the /login/ (or /join/) path and asks the person to confirm
+        -- nothing is redeemed by the GET. See app/routes/auth.py and
+        app/routes/join.py."""
         path = self.resolve(self.index_file)
         if path is None or not path.is_file():
             return PlainTextResponse("Not found", status_code=404)
