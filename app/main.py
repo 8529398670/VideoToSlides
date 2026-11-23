@@ -15,70 +15,54 @@ import asyncio
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
-import uvicorn
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware import Middleware
+from starlette.middleware.body_limit import RequestBodyLimitMiddleware
 
-from app.core import assets, bootstrap, config, config_live, db, language, logs
-from app.core.middleware import EXCEPTION_HANDLERS, RateLimit, SecurityHeaders
+from app.core import assets, bootstrap, config, config_live, db, graceful, housekeeping, jobs, language, live_reload, logs, server_lock
+from app.core import metrics
+from app.core import sse
+from app.core.maintenance import Maintenance
+from app.core.middleware import EXCEPTION_HANDLERS, AppVersion, NoStore, RateLimit, SecurityHeaders
+from app.core.request_id import RequestID
 from app.core.request_log import RequestLog
-from app.core.security import LoadActor
+from app.core.security import LoadActor, ViewOnly
 from app.core.static_files import StaticServer
 from app.core import settings as app_settings
+from app.core.skill_origin import skill_origin
 from app.jobs import files
 from app.jobs.dispatcher import Dispatcher
-from app.models import api_keys, combined, invite_links, jobs, login_tokens, oauth_states, sessions, uploads
+from app.models import combined, oauth_states, uploads
+from app.models import jobs as video_jobs
 from app.models import settings as settings_model
 from app.routes import build_routes
 
-PURGE_INTERVAL_SECONDS = 60 * 60
 # How often config.yaml is checked for edits made outside the Settings screen.
 CONFIG_POLL_SECONDS = 2
 
 
-def purge_once(store: db.Store, cfg: config.Config, logger: logs.Logger | None = None) -> None:
-    """Drop expired sessions, expired login tokens, and the API keys and
-    invite links that have been dead long enough to stop being worth listing.
-    None of it is a correctness issue -- every one of those is already refused
-    on read -- so this runs quietly in the background purely to keep the file
-    from growing forever. Abandoned uploads go too, and with them their partial
-    files, which are the part that actually takes space. Then apply the
-    activity log's retention: compress, expire, recycle."""
-    removed_sessions = sessions.purge_expired_sessions(store)
-    removed_tokens = login_tokens.purge_expired_login_tokens(store)
-    removed_keys = api_keys.purge_dead_api_keys(store)
-    removed_invites = invite_links.purge_dead_invite_links(store)
+def purge_video_files(store: db.Store, settings: config_live.Holder) -> tuple[str, str]:
+    """This app's part of the hourly purge (the template's own is in
+    app/core/housekeeping.py): expired Google sign-in states, abandoned
+    uploads with their partial files, jobs past their restore window with
+    their slides and decks, and combined decks nothing points at any more.
+    The files are the part that actually takes space."""
+    cfg = settings.get()
     oauth_states.purge_expired(store)
     stale_uploads = uploads.purge_stale(store)
     for upload_id in stale_uploads:
         files.upload_part_path(cfg, upload_id).unlink(missing_ok=True)
-    removed_jobs = jobs.purge_deleted_jobs(store)
+    removed_jobs = video_jobs.purge_deleted_jobs(store)
     for job_id in removed_jobs:
         files.delete_job_files(cfg, job_id)
-    for combined_id in combined.purge_orphaned(store):
+    orphaned = combined.purge_orphaned(store)
+    for combined_id in orphaned:
         files.delete_combined_files(cfg, combined_id)
-    if removed_sessions or removed_tokens or removed_keys or removed_invites or stale_uploads or removed_jobs:
-        print(
-            f"[purge] removed {removed_sessions} expired sessions, {removed_tokens} expired login tokens, "
-            f"{removed_keys} dead api keys, {removed_invites} dead invite links, "
-            f"{len(stale_uploads)} abandoned uploads, {len(removed_jobs)} deleted jobs",
-            flush=True,
-        )
-    if logger is not None and logger.enabled:
-        pruned = logger.prune()
-        if pruned["deleted"] or pruned["compressed"]:
-            print(f"[purge] logs: {pruned['deleted']} days deleted, {pruned['compressed']} compressed", flush=True)
-            logger.system(logs.LEVEL_INFO, "logs pruned", {"deleted": pruned["deleted"], "compressed": pruned["compressed"]})
-
-
-async def purge_loop(store: db.Store, holder: "config_live.Holder", logger: logs.Logger) -> None:
-    while True:
-        await asyncio.sleep(PURGE_INTERVAL_SECONDS)
-        try:
-            await run_in_threadpool(purge_once, store, holder.get(), logger)
-        except Exception as error:  # noqa: BLE001 -- housekeeping must never take the server down
-            print(f"[purge] failed: {error}", flush=True)
+    note = f"{len(stale_uploads)} abandoned uploads, {len(removed_jobs)} deleted jobs, {len(orphaned)} combined decks"
+    if stale_uploads or removed_jobs or orphaned:
+        print(f"[purge] removed {note}", flush=True)
+    return note, ""
 
 
 async def config_watch(settings: config_live.Holder) -> None:
@@ -93,7 +77,12 @@ async def config_watch(settings: config_live.Holder) -> None:
 
 
 def build_app(
-    settings: config_live.Holder, store: db.Store, lang: language.Language, static_server: StaticServer, version: str = "dev"
+    settings: config_live.Holder,
+    store: db.Store,
+    lang: language.Language,
+    static_server: StaticServer,
+    version: str = "dev",
+    reload_watcher: live_reload.Watcher | None = None,
 ) -> Starlette:
     # The configuration the server started with: what is set up once (the
     # body limit, the log's routes and directory). Everything read per
@@ -113,8 +102,16 @@ def build_app(
 
     settings.report = report
 
+    registry = jobs.Registry(store, logger)
+    housekeeping.register(registry, store, settings, logger)
+    registry.register("purge-videos", housekeeping.HOUR_SECONDS, lambda: purge_video_files(store, settings))
+    log_hub = sse.Hub()
+    measured = metrics.Metrics()
+
     @asynccontextmanager
     async def lifespan(app: Starlette) -> AsyncIterator[None]:
+        loop = asyncio.get_running_loop()
+        logger.on_flushed = lambda: sse.publish_from_thread(loop, log_hub, sse.CHANGED)
         logger.start()
         logger.system(logs.LEVEL_INFO, "server started", {"version": version})
         if cfg.secret_migrated:
@@ -124,35 +121,48 @@ def build_app(
         app.state.background_tasks = set()
         # The dispatcher keeps a Config of its own, so it has to be told.
         settings.on_change(lambda _old, new: setattr(dispatcher, "cfg", new))
-        tasks = [
-            asyncio.create_task(purge_loop(store, settings, logger)),
-            asyncio.create_task(config_watch(settings)),
-            asyncio.create_task(dispatcher.run()),
-        ]
+        dispatcher_task = asyncio.create_task(dispatcher.run())
+        watcher = asyncio.create_task(config_watch(settings))
+        registry.start()
         try:
             yield
         finally:
-            for task in tasks:
-                task.cancel()
+            # By now requests have finished and streams have ended (serve's
+            # on_stop). Jobs next, since they write to the log; the log last.
+            watcher.cancel()
+            dispatcher_task.cancel()
             await dispatcher.shutdown()
+            await registry.stop()
+            log_hub.close()
+            logger.on_flushed = None
             logger.system(logs.LEVEL_INFO, "server stopped")
             await run_in_threadpool(logger.close)
 
     app = Starlette(
-        routes=build_routes(static_server, cfg),
-        # Outermost first. Headers go on everything; the rate limit runs
-        # before anything touches the database, so a flood is cheap to refuse;
-        # then the caller is resolved once for every route behind it; then
-        # each request is written to the activity log, knowing who made it.
+        routes=build_routes(static_server, reload_watcher),
+        # Outermost first. Every request gets its reference and is counted,
+        # whatever becomes of it; headers go on everything; the body limit is
+        # here rather than Starlette's max_body_size= because that one sits
+        # outside all of this, and its 413 would have neither; the rate limit
+        # runs before anything touches the database, so a flood is cheap to
+        # refuse; then the caller is resolved once for every route behind it;
+        # then each request is written to the activity log, knowing who made
+        # it; and only then can maintenance mode refuse it, knowing who asked.
         middleware=[
+            Middleware(RequestID),
+            Middleware(metrics.MeasureRequests, metrics=measured),
+            Middleware(NoStore),
+            Middleware(AppVersion, version=version),
             Middleware(SecurityHeaders, settings=settings),
-            Middleware(RateLimit, settings=settings),
+            Middleware(RequestBodyLimitMiddleware, max_body_size=max(cfg.body_limit_bytes, cfg.upload_chunk_bytes + 65536)),
+            Middleware(RateLimit, settings=settings, logger=logger),
             Middleware(LoadActor, store=store, settings=settings),
             Middleware(RequestLog, settings=settings, logger=logger),
+            Middleware(ViewOnly),
+            Middleware(Maintenance, store=store, settings=settings),
         ],
         exception_handlers=EXCEPTION_HANDLERS,
         lifespan=lifespan,
-        max_body_size=cfg.body_limit_bytes,
     )
     # What an admin changed on the Settings screen (app/core/settings.py) sits
     # in the database, on top of config.yaml. The Holder re-applies it after
@@ -163,14 +173,31 @@ def build_app(
     app.state.settings = settings
     app.state.store = store
     app.state.logs = logger
+    app.state.jobs = registry
+    app.state.log_hub = log_hub
+    app.state.metrics = measured
     app.state.language = lang
     # Reported to MCP clients as serverInfo.version.
     app.state.version = version
+    # Reported by /api/me, so ProjectPortal can tell an app behind its template.
+    app.state.skill, app.state.skill_commit = skill_origin()
+    app.state.live_reload = reload_watcher
     return app
 
 
 def serve(version: str) -> None:
     cfg = config.load()
+    if cfg.rotation_pending:
+        raise RuntimeError(config.ROTATION_PENDING_MESSAGE)
+    if cfg.rotation_finished:
+        print(f"[secret] finished a key rotation that had been cut short; the new key is in {cfg.secret_file}", flush=True)
+    # Held until the process ends. See app/core/server_lock.py.
+    lock = server_lock.acquire(cfg.app_dir / config.SERVER_LOCK_NAME, timeout_seconds=5)
+    if lock is None:
+        raise RuntimeError(f"another server is already running on {cfg.app_dir}")
+    # Everything in static_dir is public, so it may not be, hold, or sit
+    # inside the config or state directory. See app/core/assets.py.
+    assets.check_static_dir(cfg.static_dir, cfg.config_file.parent, cfg.app_dir, cfg.secret_file, cfg.database_path)
     bundle = assets.resolve(cfg.static_dir, cfg.language_file)
     store = db.open_store(cfg.database_path, cfg.secret_key, cfg.encrypt_at_rest)
     lang = language.parse(bundle.language_yaml)
@@ -178,7 +205,10 @@ def serve(version: str) -> None:
 
     bootstrap.ensure_first_admin(store, cfg, "Admin")
 
-    app = build_app(config_live.Holder(cfg), store, lang, static_server, version)
+    # Tell open pages about a change to the frontend (server.live_reload).
+    # See app/core/live_reload.py.
+    reload_watcher = live_reload.Watcher(bundle.static_dir) if cfg.live_reloads(version) else None
+    app = build_app(config_live.Holder(cfg), store, lang, static_server, version, reload_watcher)
 
     print(f"[start] {cfg.project_name} {version} listening on {cfg.listen_address} (secure cookies: {cfg.secure_cookies})")
     print(f"[url]    {cfg.url}  (from {cfg.url_source})")
@@ -204,8 +234,16 @@ def serve(version: str) -> None:
         print(f"[logs]   {cfg.logs.dir} (keeping {cfg.logs.retention_days} days, up to {cfg.logs.max_total_bytes // 1024 // 1024} MB)")
     print(f"[assets] {bundle.source}", flush=True)
 
-    uvicorn.run(
+    def stop_waiting() -> None:
+        """Before uvicorn waits for connections: it would otherwise wait the
+        full 10 seconds for a request that is never going to finish."""
+        app.state.log_hub.close()
+        if reload_watcher is not None:
+            reload_watcher.close()
+
+    graceful.run(
         app,
+        on_stop=stop_waiting,
         host=cfg.host,
         port=cfg.port,
         # An empty Server header keeps the response from advertising which

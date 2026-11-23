@@ -1,0 +1,9 @@
+# Written by the skill that scaffolded this app; `webserver-upgrade` reads and
+# updates it. Commit it: it is how an update knows where this app started.
+skill: python-webserver
+commit: 13377794684472d1495e0062b5ffd90f807616bd
+project_name: "VideoToSlides"
+slug: videotoslides
+port: 8000
+features: [api_keys, invite_links, mcp, metrics, backups]
+skipped: [edit-webhooks, files, passwords, rename-files, two_factor, webhooks]

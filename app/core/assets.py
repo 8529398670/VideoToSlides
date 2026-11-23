@@ -25,6 +25,16 @@ from pathlib import Path
 CODE_ROOT = Path(__file__).resolve().parents[2]
 BUNDLED_STATIC = CODE_ROOT / "static"
 BUNDLED_LANGUAGE = CODE_ROOT / "config" / "language.yaml"
+# Bundled only, unlike language.yaml: it describes the routes in this code, so
+# a copy anywhere else could only disagree with them.
+OPENAPI_SPEC = CODE_ROOT / "config" / "api.json"
+# The same reference as tables for people, which /docs/api renders.
+API_DOC = CODE_ROOT / "config" / "api.md"
+# The tools /mcp offers, written by scripts/api_docs.sh. Bundled only, for the
+# same reason as api.json.
+MCP_MANIFEST = CODE_ROOT / "config" / "mcp.json"
+# The same tools as tables for people, which /docs/mcp renders.
+MCP_DOC = CODE_ROOT / "config" / "mcp.md"
 
 
 @dataclass(frozen=True)
@@ -64,3 +74,28 @@ def resolve(static_dir: str, language_file: str) -> Bundle:
         language_yaml=language_yaml,
         source=f"static={static_source} language={language_source}",
     )
+
+
+def check_static_dir(static_dir: str, *protected: Path | str | None) -> None:
+    """Refuse a static directory that would hand a secret to anyone:
+    everything in it is served without signing in. protected is the config
+    directory, the state directory, secret.key and the database. The static
+    directory may not be one of them, sit inside one, or hold one.
+
+    config.yaml is file-only for this key (see config_live.FILE_ONLY_KEYS), so
+    only a person editing the file can get here -- but a typo there must stop
+    the server with a clear message rather than publish the key. A static_dir
+    that does not exist is fine: the bundled copy is served instead. Raises
+    RuntimeError."""
+    if not static_dir or not Path(static_dir).is_dir():
+        return
+    static_path = Path(static_dir).resolve()
+    for item in protected:
+        if not item or not Path(item).exists():
+            continue
+        item_path = Path(item).resolve()
+        if static_path.is_relative_to(item_path) or item_path.is_relative_to(static_path):
+            raise RuntimeError(
+                f"refusing to start: server.static_dir ({static_path}) would serve {item_path} to anyone "
+                "-- point static_dir at the frontend files only, in config.yaml"
+            )

@@ -40,7 +40,7 @@ const Jobs = {
       const resumed = connected && ( await Export.resumeAfterGoogle( this.jobs ) || resumedCombined );
       if ( resumedCombined ) this.refresh();
       if ( !resumed ) {
-        window.location.hash = "google";
+        Nav.show( "google" );
       }
     }
   },

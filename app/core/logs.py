@@ -24,6 +24,9 @@ screen reads are the same as the Go template's, so the two frontends are one.
 """
 from __future__ import annotations
 
+from typing import Any
+from urllib.parse import parse_qsl, urlencode
+
 import base64
 import gzip
 import json
@@ -31,11 +34,11 @@ import os
 import queue
 import re
 import threading
+import time
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Iterator
-from urllib.parse import parse_qsl, urlencode
+from typing import Callable, Iterator
 
 from app.core import encryption
 from app.core.config import LogsConfig
@@ -60,6 +63,9 @@ QUEUE_SIZE = 10000
 # The writer flushes this often (seconds), or every FLUSH_EVERY lines.
 FLUSH_INTERVAL = 1.0
 FLUSH_EVERY = 200
+# The most often on_flushed is called, in seconds. A quiet server flushes after
+# every entry, so without this each one would be a nudge.
+NUDGE_INTERVAL = 1.0
 # The longest line the reader accepts. Every part of an entry is capped well
 # below this, so a longer one is damage.
 MAX_LINE_BYTES = 1024 * 1024
@@ -68,10 +74,16 @@ _DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _FILE = re.compile(r"^(\d{4}-\d{2}-\d{2})(?:\.(\d+))?\.jsonl(\.gz)?$")
 
 # The path prefixes whose next segment is a credential: a login link, an
-# invite link. Opening one is logged; the credential is not.
+# invite link. Opening one is logged; the credential is not. Matched without
+# regard to case: Starlette's routes are case-sensitive, so /LOGIN/<credential>
+# is a 404 here, but the request log still writes the path it was asked for,
+# and Go's router does route it.
 _SECRET_PATH_PREFIXES = ("/login/", "/join/")
 # Query parameters whose values are never written, whatever route they are on.
-_SECRET_QUERY_KEYS = {"token", "key", "secret", "code", "state", "credential", "csrf_token", "pin", "password"}
+_SECRET_QUERY_KEYS = {
+    "token", "key", "secret", "code", "state", "credential", "csrf_token", "pin", "password",
+    "password_digest", "challenge", "recovery_code",
+}
 MAX_PATH_LENGTH = 300
 
 
@@ -108,10 +120,11 @@ def anonymous() -> dict[str, Any]:
 
 
 def entry(kind: str, level: str = LEVEL_INFO, **fields: Any) -> dict[str, Any]:
-    """One log line: ts, kind, level, then whichever of actor, ip, ua,
-    request, ui, client, msg and detail are given. Empty ones are left out."""
+    """One log line: ts, kind, level, then whichever of request_id, actor, ip,
+    ua, request, ui, client, msg and detail are given. Empty ones are left
+    out."""
     record: dict[str, Any] = {"ts": fields.pop("ts", None) or now_iso(), "kind": kind, "level": level}
-    for name in ("actor", "ip", "ua", "request", "ui", "client", "msg", "detail"):
+    for name in ("request_id", "actor", "ip", "ua", "request", "ui", "client", "msg", "detail"):
         value = fields.get(name)
         if value not in (None, "", {}, []):
             record[name] = value
@@ -124,8 +137,8 @@ def redact(path: str, raw_query: str = "") -> str:
     capped so a pathological URL cannot bloat a line."""
     result = path
     for prefix in _SECRET_PATH_PREFIXES:
-        if result.startswith(prefix) and len(result) > len(prefix):
-            result = prefix + "…"
+        if result.lower().startswith(prefix) and len(result) > len(prefix):
+            result = result[: len(prefix)] + "…"
             break
     if raw_query:
         pairs = parse_qsl(raw_query, keep_blank_values=True)
@@ -184,11 +197,16 @@ class Query:
         -kind:request      a leading minus means the term must NOT hold
 
     Keys: kind, level, user (name substring or exact id), status (a code, or
-    a class like 5xx), method, path (prefix), ip (prefix), action, screen. An
-    unknown key is free text, so pasting "a:b" from an entry still finds it.
+    a class like 5xx), method, path (prefix), ip (prefix, or part of what the
+    owner calls it), action, screen. An unknown key is free text, so pasting
+    "a:b" from an entry still finds it.
+
+    names says what the owner calls an address. Names are not in the log, so a
+    search has to be told them: free text and ip: both find them.
     """
 
-    def __init__(self, text: str = "") -> None:
+    def __init__(self, text: str = "", names: Callable[[str], str] | None = None) -> None:
+        self.names = names
         self.terms: list[_Term] = []
         for word in _split_words(text or ""):
             negate = word.startswith("-") and len(word) > 1
@@ -210,11 +228,16 @@ class Query:
 
     def match(self, record: dict[str, Any], text: str) -> bool:
         """text is the entry's JSON, lowercased."""
+        name = self.name(str(record.get("ip", ""))).lower()
         for term in self.terms:
-            holds = any(_matches(term.key, record, text, value) for value in term.values)
+            holds = any(_matches(term.key, record, text, name, value) for value in term.values)
             if holds == term.negate:
                 return False
         return True
+
+
+    def name(self, ip: str) -> str:
+        return self.names(ip) if self.names is not None else ""
 
 
 def _split_words(text: str) -> list[str]:
@@ -235,11 +258,11 @@ def _split_words(text: str) -> list[str]:
     return words
 
 
-def _matches(key: str, record: dict[str, Any], text: str, value: str) -> bool:
+def _matches(key: str, record: dict[str, Any], text: str, name: str, value: str) -> bool:
     request = record.get("request") or {}
     ui = record.get("ui") or {}
     if key == "":
-        return value in text
+        return value in text or value in name
     if key == "kind":
         return str(record.get("kind", "")).lower() == value
     if key == "level":
@@ -261,7 +284,7 @@ def _matches(key: str, record: dict[str, Any], text: str, value: str) -> bool:
     if key == "path":
         return bool(request) and str(request.get("path", "")).lower().startswith(value)
     if key == "ip":
-        return str(record.get("ip", "")).lower().startswith(value)
+        return str(record.get("ip", "")).lower().startswith(value) or value in name
     if key == "action":
         return bool(ui) and str(ui.get("action", "")).lower() == value
     if key == "screen":
@@ -296,7 +319,11 @@ class Logger:
 
     def __init__(self, settings: LogsConfig, key: str, encrypt: bool) -> None:
         self.settings = settings
-        self.key = key
+        # Every line is sealed with secret.key's PURPOSE_LOGS subkey. old_key
+        # is secret.key itself, which lines written before subkeys were sealed
+        # with, so those still read.
+        self.key = encryption.subkey(key, encryption.PURPOSE_LOGS) if key else key
+        self.old_key = key
         self.encrypt = encrypt
         self._queue: queue.Queue[Any] = queue.Queue(maxsize=QUEUE_SIZE)
         self._dropped = 0
@@ -313,6 +340,14 @@ class Logger:
 
         self._counts_lock = threading.Lock()
         self._counts: dict[str, tuple[int, float, int, int]] = {}
+
+        # Called from the writer thread once new lines are on disk, at most
+        # every NUDGE_INTERVAL: what tells the Logs screen's live tail to look.
+        # It must not block, and it is the callback's job to get to the event
+        # loop. _unannounced and _nudged_at belong to the writer thread.
+        self.on_flushed: Callable[[], None] | None = None
+        self._unannounced = False
+        self._nudged_at = 0.0
 
         # Replaced in tests.
         self.now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)
@@ -388,6 +423,24 @@ class Logger:
                 self._write(entry(KIND_SYSTEM, LEVEL_WARN, msg=f"{dropped - reported} log entries dropped: the writer fell behind"))
                 reported = dropped
             self.flush()
+            self._nudge()
+
+    def _nudge(self) -> None:
+        """Lines written too soon after the last nudge stay unannounced until
+        the next pass: the queue wait above comes round every FLUSH_INTERVAL,
+        so the last entry of a burst is never left unseen."""
+        callback = self.on_flushed
+        if callback is None or not self._unannounced:
+            return
+        now = time.monotonic()
+        if now - self._nudged_at < NUDGE_INTERVAL:
+            return
+        self._nudged_at = now
+        self._unannounced = False
+        try:
+            callback()
+        except Exception as error:  # noqa: BLE001 -- the log must outlive whatever is listening to it
+            print(f"[logs] on_flushed failed: {error!r}", flush=True)
 
     def flush(self) -> None:
         with self._files_lock:
@@ -427,6 +480,7 @@ class Logger:
                 return
             self._size += len(line)
             self._pending += 1
+            self._unannounced = True
             if self._pending >= FLUSH_EVERY:
                 self._flush_locked()
 
@@ -471,7 +525,13 @@ class Logger:
             raise ValueError("empty line")
         if line[:1] == b"{":
             return line
-        return encryption.xchacha_decrypt_bytes(self.key, base64.b64decode(line, validate=True))
+        sealed = base64.b64decode(line, validate=True)
+        try:
+            return encryption.xchacha_decrypt_bytes(self.key, sealed)
+        except encryption.CipherTextError:
+            if not self.old_key:
+                raise
+            return encryption.xchacha_decrypt_bytes(self.old_key, sealed)
 
     # -----------------------------------------------------------------------
     # reading
@@ -595,18 +655,19 @@ class Logger:
                 if len(window) == limit:
                     window.pop(0)
                     more = True
-                window.append({**record, "pos": here})
+                window.append({**_named(record, query), "pos": here})
         window.reverse()
         return window, (window[-1]["pos"] if more and window else None)
 
-    def download(self, day: str) -> Iterator[bytes]:
-        """A day as plain JSON lines, decrypted, oldest first."""
+    def download(self, day: str, query: Query | None = None) -> Iterator[bytes]:
+        """A day as plain JSON lines, decrypted, oldest first, each with what
+        query's names call its address beside the address itself."""
         if not valid_day(day):
             raise BadDayError()
         self.flush()
         for file in self.day_files(day):
             for record, _ in self._scan(file):
-                yield json.dumps(record, ensure_ascii=False).encode("utf-8") + b"\n"
+                yield json.dumps(_named(record, query or Query()), ensure_ascii=False).encode("utf-8") + b"\n"
 
     # -----------------------------------------------------------------------
     # deleting and retention
@@ -637,8 +698,8 @@ class Logger:
         """Apply config.yaml's logs settings: finished days older than
         compress_after_days are gzipped, days older than retention_days are
         deleted, and while the total is still over max_total_mb the oldest day
-        is recycled. Today is never touched. The hourly purge loop runs it,
-        and so does the Logs screen's "Prune now"."""
+        is recycled. Today is never touched. The hourly prune-logs job runs
+        it, and so does the Logs screen's "Prune now"."""
         result = {"compressed": 0, "deleted": 0, "bytes_before": 0, "bytes_after": 0}
         with self._files_lock:
             today = self.today()
@@ -680,8 +741,66 @@ class Logger:
         return result
 
 
+def _named(record: dict[str, Any], query: Query) -> dict[str, Any]:
+    """An entry with what the owner calls its address. Worked out on the way out:
+    it is never in the file."""
+    name = query.name(str(record.get("ip", "")))
+    return {**record, "ip_name": name} if name else record
+
+
 def _total(by_day: dict[str, list[DayFile]]) -> int:
     return sum(file.size for parts in by_day.values() for file in parts)
+
+
+def rekey_files(directory: Path, staging: Path, old_key: str, new_key: str) -> int:
+    """Write a copy of every log file in directory into staging, with each
+    line moved from old_key to new_key and every file still gzipped or not as
+    it was. Returns how many files it wrote.
+
+    A line that does not open with old_key is copied as it stands: a
+    half-written last line, or one left from a time encryption was off or
+    another key was in use. Nothing could read those before, so nothing is
+    lost, and dropping them would make this a tool that deletes things it does
+    not understand."""
+    staging.mkdir(mode=0o700, parents=True, exist_ok=True)
+    count = 0
+    for item in sorted(os.scandir(directory), key=lambda entry: entry.name):
+        if _FILE.match(item.name) is None or not item.is_file(follow_symlinks=False):
+            continue
+        opener = gzip.open if item.name.endswith(".gz") else open
+        descriptor = os.open(staging / item.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(descriptor, "wb") as raw:
+            with opener(item.path, "rb") as source:
+                target = gzip.GzipFile(fileobj=raw, mode="wb") if item.name.endswith(".gz") else raw
+                for line in source:
+                    target.write(_rekey_line(line, old_key, new_key))
+                if target is not raw:
+                    target.close()
+            raw.flush()
+            os.fsync(raw.fileno())
+        count += 1
+    return count
+
+
+def _rekey_line(line: bytes, old_key: str, new_key: str) -> bytes:
+    trimmed = line.strip()
+    if not trimmed or trimmed[:1] == b"{":
+        return line
+    try:
+        sealed = base64.b64decode(trimmed, validate=True)
+    except ValueError:
+        return line
+    plain = None
+    # A line from before subkeys opens with secret.key itself.
+    for key in (encryption.subkey(old_key, encryption.PURPOSE_LOGS), old_key):
+        try:
+            plain = encryption.xchacha_decrypt_bytes(key, sealed)
+            break
+        except (ValueError, encryption.CipherTextError, encryption.BadKeyError):
+            continue
+    if plain is None:
+        return line
+    return base64.b64encode(encryption.xchacha_encrypt_bytes(encryption.subkey(new_key, encryption.PURPOSE_LOGS), plain)) + b"\n"
 
 
 def _compress(file: DayFile) -> None:

@@ -18,8 +18,9 @@ Two deliberate rules:
    becomes an auth bypass.
 
 The libraries are libsodium (through PyNaCl) for authenticated encryption and
-key exchange, and bcrypt for one-time login secrets. Both ship prebuilt wheels
-for Alpine (musllinux), so the Docker build needs no compiler.
+key exchange, and bcrypt for login secrets, PINs and passwords. Both ship
+prebuilt wheels for Alpine (musllinux), so the Docker build needs no compiler.
+TOTP is the standard library's HMAC.
 """
 from __future__ import annotations
 
@@ -78,6 +79,11 @@ def sha256_hex(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
+def hmac_sha256_hex(key: str, message: str) -> str:
+    """Signs a message, as lowercase hex: what a webhook receiver checks."""
+    return hmac.new(key.encode("utf-8"), message.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
 def constant_time_equal(a: str, b: str) -> bool:
     """Compare two digests or tokens without leaking, through how long the
     comparison takes, how many leading characters matched. `==` returns at
@@ -98,14 +104,15 @@ def pkce_pair() -> tuple[str, str]:
 
 
 # ---------------------------------------------------------------------------
-# bcrypt -- for one-time login secrets
+# bcrypt -- for login-link secrets, PINs, and passwords
 # ---------------------------------------------------------------------------
 
 
 def bcrypt_hash(plain_text: str) -> str:
-    """Used on login-link secrets, which are redeemed at most once. The cost
-    is paid on a single redemption rather than on every request, so bcrypt's
-    slowness buys real protection here without hurting throughput. Call it off
+    """Used on login-link secrets. The cost is paid once per sign-in through a
+    link (a link can allow several) rather than on every request, and
+    sign-ins have their own rate budget, so bcrypt's slowness buys real
+    protection here without hurting throughput. Call it off
     the event loop -- it takes a noticeable fraction of a second on purpose."""
     return _bcrypt.hashpw(plain_text.encode("utf-8"), _bcrypt.gensalt()).decode("ascii")
 
@@ -117,6 +124,8 @@ def bcrypt_compare(hashed: str, plain_text: str) -> bool:
         return False
 
 
+
+
 # ---------------------------------------------------------------------------
 # keys and encoding
 # ---------------------------------------------------------------------------
@@ -126,6 +135,37 @@ def generate_key_hex() -> str:
     """A fresh 256-bit key as 64 hex characters -- the shape of
     the key in secret.key."""
     return secrets.token_hex(32)
+
+
+def key_fingerprint(key_hex: str) -> str:
+    """Name a key without revealing it: the start of a hash of the key, which
+    a backup's manifest can carry so a restore can say which key it needs.
+    The prefix keeps this hash from matching any other use of the key."""
+    return sha256_hex("key-fingerprint-v1:" + key_hex)[:16]
+
+
+# The purposes secret.key is put to. Each seals with its own key, derived from
+# secret.key by subkey, so a value sealed for one never opens as another: a
+# session cookie is not a log line, and a log line is not a database record.
+PURPOSE_DB = "db"  # database records (app/core/db.py)
+PURPOSE_LOGS = "logs"  # activity log lines (app/core/logs.py)
+PURPOSE_COOKIE = "cookie"  # the session cookie (app/core/security.py)
+PURPOSE_TOTP = "totp"  # two-factor secrets, inside the user record
+PURPOSE_FILES = "files"  # each uploaded file's own key, inside its record
+PURPOSE_WEBHOOKS = "webhooks"  # each webhook's signing secret, inside its record
+
+
+def subkey(key_hex: str, purpose: str) -> str:
+    """The key one purpose seals with: keyed BLAKE2b-256 of a label, with
+    secret.key as the key (the same as the Go template's SubKey). It is
+    one-way, so a subkey that leaks gives away neither secret.key nor any
+    other purpose's key. A key that is not 32 bytes of hex gives "", which
+    every function here refuses with BadKeyError."""
+    try:
+        key = _decode_key(key_hex)
+    except BadKeyError:
+        return ""
+    return hashlib.blake2b(f"webserver subkey v1: {purpose}".encode("utf-8"), key=key, digest_size=32).hexdigest()
 
 
 def _decode_key(key_hex: str) -> bytes:
@@ -165,13 +205,25 @@ def xchacha_encrypt_bytes(key_hex: str, plain_text: bytes) -> bytes:
     per message without any realistic risk of collision. The nonce is
     prepended to the cipher text; the Poly1305 tag means a modified value fails
     to open rather than decrypting to garbage."""
-    key = _decode_key(key_hex)
-    nonce = random_bytes(_XCHACHA_NONCE_BYTES)
-    sealed = _sodium.crypto_aead_xchacha20poly1305_ietf_encrypt(plain_text, None, nonce, key)
-    return nonce + sealed
+    return xchacha_encrypt_bound(key_hex, plain_text, None)
 
 
 def xchacha_decrypt_bytes(key_hex: str, encrypted: bytes) -> bytes:
+    return xchacha_decrypt_bound(key_hex, encrypted, None)
+
+
+def xchacha_encrypt_bound(key_hex: str, plain_text: bytes, bound: bytes | None) -> bytes:
+    """Seals plain_text to bound as well as to the key: it opens only with the
+    same bound, which is itself not stored. A file's chunks use this, bound to
+    their place in the file, so that one moved, swapped with another file's or
+    dropped from the end fails to open instead of decrypting to the wrong file."""
+    key = _decode_key(key_hex)
+    nonce = random_bytes(_XCHACHA_NONCE_BYTES)
+    sealed = _sodium.crypto_aead_xchacha20poly1305_ietf_encrypt(plain_text, bound, nonce, key)
+    return nonce + sealed
+
+
+def xchacha_decrypt_bound(key_hex: str, encrypted: bytes, bound: bytes | None) -> bytes:
     key = _decode_key(key_hex)
     # Too short to hold a nonce and a tag is refused here: libsodium's binding
     # reports that case as a ValueError rather than a decryption failure, and
@@ -180,7 +232,7 @@ def xchacha_decrypt_bytes(key_hex: str, encrypted: bytes) -> bytes:
         raise CipherTextError()
     nonce, sealed = encrypted[:_XCHACHA_NONCE_BYTES], encrypted[_XCHACHA_NONCE_BYTES:]
     try:
-        return _sodium.crypto_aead_xchacha20poly1305_ietf_decrypt(sealed, None, nonce, key)
+        return _sodium.crypto_aead_xchacha20poly1305_ietf_decrypt(sealed, bound, nonce, key)
     except (_CryptoError, ValueError, TypeError):
         raise CipherTextError() from None
 

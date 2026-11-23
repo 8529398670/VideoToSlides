@@ -38,6 +38,20 @@ app:
   # Shown in the startup log. [restart]
   name: "VideoToSlides"
 
+  # Where this app's source lives, e.g. https://github.com/you/app -- just the
+  # repository, no /tree or /blob path. Links to files in it, such as the API
+  # reference on the API keys card, point there; empty points them at this
+  # server's own copy. scaffold.py fills it in when given --repo.
+  # [live]
+  repo: ""
+
+  # One line on what this app is for, shown on the About screen. [live]
+  description: ""
+
+  # Adds About to the menu: the description above, the version, the source
+  # repository and the API reference. [live]
+  show_about: false
+
 server:
   # 127.0.0.1 answers only this machine, which is what a development run and
   # a server behind a reverse proxy on the same host both want. Use 0.0.0.0
@@ -83,29 +97,33 @@ server:
   # Changing it signs everyone out. [restart]
   cookie_name: videotoslides_session
 
-  # Turn on when a reverse proxy you control is in front (the Docker setup
-  # assumes one), so the rate limiter sees each visitor's address instead of
-  # the proxy's. proxy_header is then believed only on connections from an
-  # address in trusted_proxies -- the address your proxy connects *from*, as
-  # this server sees it -- and read right to left, skipping trusted hops, so
-  # whatever a client wrote further left is ignored. trust_proxy without
-  # trusted_proxies is refused.
+  # The app runs behind Cloudflare Tunnel: cloudflared on the host, the app
+  # in Docker published on docker.bind_address (127.0.0.1), so cloudflared
+  # reaches it from the bridge gateway. Cloudflare sets CF-Connecting-IP to
+  # the visitor's address at its edge, overwriting whatever the visitor sent,
+  # and the header is believed only on connections from an address in
+  # trusted_proxies -- so the logs and the rate limiter see each visitor
+  # rather than everyone as 172.17.0.1. Loopback is listed too, for
+  # cloudflared in front of the app run without Docker (scripts/run.sh).
   #
-  #   proxy on the same host, no Docker:    [127.0.0.1, "::1"]
-  #   proxy on the host, app in Docker:     [172.16.0.0/12] (the bridge
-  #                                         gateway; check with
-  #                                         `docker network inspect bridge`)
-  #
-  # This only holds if clients cannot reach this server except through the
-  # proxy. With a single-value header (X-Real-IP, CF-Connecting-IP) the proxy
-  # must also overwrite whatever the client sent rather than pass it on.
+  # This only holds while nothing but cloudflared can reach the server from
+  # those addresses: keep docker.bind_address on loopback. A different
+  # Docker network has its own gateway (`docker network inspect bridge`);
+  # list it exactly, not a range -- 172.16.0.0/12 trusts every container. A
+  # range wider than /8 (IPv4) or /16 (IPv6) is refused, and trust_proxy
+  # without trusted_proxies is refused. Behind nginx or Caddy instead, use
+  # proxy_header: X-Forwarded-For, which is read right to left skipping
+  # trusted hops. See references/deploy-cloudflare.md in the webserver skill.
   # [live]
-  trust_proxy: false
-  trusted_proxies: []
-  proxy_header: X-Forwarded-For
+  trust_proxy: true
+  trusted_proxies: [172.17.0.1, 127.0.0.1, "::1"]
+  proxy_header: CF-Connecting-IP
 
   # The cap on an ordinary (JSON) request. Video upload chunks are the one
-  # exception and get their own limit from uploads.chunk_bytes.
+  # exception and get their own limit from uploads.chunk_bytes. How many
+  # requests one address may make per window before getting 429s. Files the
+  # page loads (/js, /css, /vendor, images) do not count: index.html alone
+  # pulls in over twenty.
   body_limit_bytes: 1048576        # 1 MiB [restart]
   # Per client address, per window. High because one page legitimately makes
   # many requests: a review grid loads a thumbnail per slide, uploads go in
@@ -113,16 +131,59 @@ server:
   rate_limit_max: 1200             # [live]
   rate_limit_window_seconds: 60    # [live]
 
+  # Signing in and joining through an invite link have their own budget, out
+  # of the same window. Everyone behind one office network shares an address,
+  # and each person joining makes several of these calls, so raise this before
+  # handing an invite link to a large group in one room. [live]
+  rate_limit_signin_max: 60
+
+
   # POST /mcp: the Model Context Protocol, so an agent (Claude Code, any MCP
   # client that can send a header) can use this app with an API key, at that
   # key's role. Only keys are accepted there, never a browser session. Needs
   # auth.api_keys; false makes /mcp answer 404. [live]
   mcp: true
 
+  # Maintenance mode. none is normal running. read_only keeps the app readable
+  # and refuses every write; full refuses everything. Either way the owner's
+  # browser session still works, signing in still works (scripts/login.sh gets
+  # the owner in), and /api/health, /api/ready and /metrics keep answering.
+  # Everyone else gets a 503 with Retry-After. Background jobs keep running.
+  # [live]
+  maintenance: none
+
+  # One line at the top of every signed-in page: planned downtime, say. Empty
+  # shows nothing. Anyone can dismiss it, and a changed message comes back.
+  # [live]
+  announcement: ""
+
+  # Open pages pick up a change to the frontend without anyone pressing
+  # refresh. auto is on for a build with no version stamped (scripts/run.sh
+  # while you work on it) and off for everything else; always and never
+  # decide it for every build. (Not on/off: YAML reads those as true/false.)
+  #
+  # Where it is on, an edited stylesheet is swapped into open pages in place.
+  # Any other change -- a script, the markup, a restart onto a new build --
+  # reloads the page at once on a dev build. On a stamped build it waits
+  # instead: the page reloads at the next move to another screen, or offers
+  # a reload after a minute, and never while a dialog, an upload or unsaved
+  # settings are open. Each visible tab keeps one request waiting on the
+  # server; hidden tabs ask nothing. [restart]
+  live_reload: auto
+
 # How long a sign-in lasts, and a login link stays usable. [live]
+# A sign-in that is in use extends itself: session_ttl_seconds counts from the
+# last time it was used, so only an idle one ends then. session_max_age_seconds
+# is the limit on that, counted from signing in, so a stolen cookie cannot be
+# kept alive forever. Set the two equal for a fixed lifetime.
+# login_token_ttl_seconds is how long a one-time login link lasts when whoever
+# makes it does not pick an expiry; multi_use_login_token_ttl_seconds is the
+# same for a link that works more than once.
 auth:
   session_ttl_seconds: 1209600     # 14 days
+  session_max_age_seconds: 7776000 # 90 days
   login_token_ttl_seconds: 1800    # 30 minutes
+  multi_use_login_token_ttl_seconds: 604800 # 7 days
 
   # API keys let a script, a cron job, or another service call the API at the
   # role of the account that owns them, never higher. false closes the surface
@@ -134,6 +195,14 @@ auth:
   # Lifetime of a new key when the request does not say. A key that never
   # expires has to be asked for (expires_in_days: 0, or `--days 0`). [live]
   api_key_ttl_seconds: 7776000     # 90 days
+
+  # Invite links: one link a whole group can join through, and the PINs that
+  # guard a name on it. false hides the Invite links and PIN screens and makes
+  # /join and every invite route answer 404, so a link already handed out stops
+  # working, and someone who only ever signed in through one needs a login link
+  # meanwhile. The links and PINs stay, so switching it back on restores them.
+  # [live]
+  invite_links: true
 
 # Video processing. An admin's value on the app's Settings screen wins over
 # these. Workers read them when they start, so a change affects the next job.
@@ -223,6 +292,27 @@ logs:
   static_assets: false             # also log /js, /css, /vendor files, slide images and job-list polling
   ui_clicks: true                  # log every click; screen changes, submits and errors always are
   echo: true                       # print a one-line summary of each request to stdout
+
+# Scheduled backups, written to <app_dir>/backups by the hourly backup job. They are
+# the same files `manage backup` makes: the database, config.yaml and storage/,
+# but never secret.key and never the activity log. The disk that holds the
+# data also holds these, so copy them somewhere else too. Only scheduled
+# backups are removed once there are more than keep; ones you make by hand
+# stay until you delete them. [live]
+backups:
+  enabled: true                    # [live]
+  interval_hours: 24               # [live]
+  keep: 7                          # [live]
+
+# GET /metrics: Prometheus text about requests, the activity log and background
+# jobs. It answers only an admin API key, so whatever scrapes it holds a
+# credential that can do what an admin can (see auth.api_keys, which it also
+# needs); keep that key where the scraper's other secrets are. false makes
+# /metrics answer 404. [live]
+metrics:
+  enabled: true                    # [live]
+
+
 
 # [scripts] Read by docker/run.sh, which applies a change the next time it
 # runs. Edit these on the host: inside the container they are read-only.

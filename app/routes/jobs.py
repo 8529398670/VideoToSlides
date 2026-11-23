@@ -7,9 +7,15 @@ YouTube URL is submitted (youtube.py).
 """
 from __future__ import annotations
 
+from typing import Annotated, Any
+
+from anyio import from_thread
+from msgspec import Meta
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
+from app.apidocs import ADMIN, PUBLIC, SESSION_ONLY, Reply, route
+from app.routes.video_types import PAGE_ONLY, RAW, TAG, CombinedPath, JobPath, SlidePath, UploadPath
 from app.core.db import Store
 from app.core.logs import KIND_ADMIN
 from app.core.security import actor_from, check_csrf
@@ -30,21 +36,40 @@ from app.routes.helpers import (
     read_json,
     restore_refused,
     run,
+    Refused,
 )
 from app.routes.logs import audit
 
 
-async def list_jobs(request: Request) -> Response:
-    found = await run(jobs.list_user_jobs, get_store(request), actor_from(request).user.id)
-    return JSONResponse([job.to_public() for job in found])
+class JobList(Reply):
+    jobs: list[dict[str, Any]]
 
 
-async def get_job(request: Request) -> Response:
-    job = await owned_job(request)
-    if job is None:
-        return not_found("no such job")
-    return JSONResponse(job.to_public(with_slides=True))
+@route(
+    "GET /api/jobs", summary="List videos", tag=TAG,
+    description="Every video on this account, newest first: status, progress, title, batch and slide counts.",
+    mcp="list_jobs", read_only=True,
+)
+def list_jobs(request: Request) -> JobList:
+    found = jobs.list_user_jobs(get_store(request), actor_from(request).user.id)
+    return JobList(jobs=[job.to_public() for job in found])
 
+def own_job(request: Request, job_id: int) -> jobs.Job:
+    """The caller's job. Someone else's answers exactly like a missing one,
+    so ids cannot be probed. Ownership is per account, admins included."""
+    job = jobs.get_job(get_store(request), job_id)
+    if job is None or job.deleted or job.user_id != actor_from(request).user.id:
+        raise Refused(404, "no such job")
+    return job
+
+
+@route(
+    "GET /api/jobs/{job_id}", summary="Get a video", tag=TAG, errors=(404,),
+    description="One video in full, including every slide: number, timestamps, and whether it is left out of the deck.",
+    mcp="get_job", read_only=True,
+)
+def get_job(request: Request, body: JobPath) -> dict[str, Any]:
+    return own_job(request, body.job_id).to_public(with_slides=True)
 
 async def _checked_body(request: Request) -> dict | None:
     """The JSON body, or None when it is malformed or its csrf token is wrong."""
@@ -58,31 +83,31 @@ async def _csrf_ok(request: Request) -> bool:
     return await _checked_body(request) is not None
 
 
-async def cancel_job(request: Request) -> Response:
-    if not await _csrf_ok(request):
-        return forbidden("invalid csrf token")
-    job = await owned_job(request)
-    if job is None:
-        return not_found("no such job")
-    cancelled = await run(jobs.cancel_job, get_store(request), job.id)
+@route(
+    "POST /api/jobs/{job_id}/cancel", summary="Cancel a video", tag=TAG, errors=(404, 409),
+    description="Stop a video that is queued or being processed. It stays in the list as cancelled and can be run again with retry_job.",
+    mcp="cancel_job",
+)
+def cancel_job(request: Request, body: JobPath) -> dict[str, Any]:
+    job = own_job(request, body.job_id)
+    cancelled = jobs.cancel_job(get_store(request), job.id)
     if cancelled is None:
-        return error(409, "the job is not running")
-    await get_dispatcher(request).cancel(job.id)
-    return JSONResponse(cancelled.to_public())
+        raise Refused(409, "the job is not running")
+    # Handlers run in a worker thread; the dispatcher lives on the event loop.
+    from_thread.run(get_dispatcher(request).cancel, job.id)
+    return cancelled.to_public()
 
-
-async def retry_job(request: Request) -> Response:
-    if not await _csrf_ok(request):
-        return forbidden("invalid csrf token")
-    job = await owned_job(request)
-    if job is None:
-        return not_found("no such job")
-    retried = await run(retry_checked, get_store(request), job)
+@route(
+    "POST /api/jobs/{job_id}/retry", summary="Run a video again", tag=TAG, errors=(404, 409),
+    description="Queue a finished, failed or cancelled video again. A finished one's slides are replaced, including any choices made about them.",
+    mcp="retry_job", destructive=True,
+)
+def retry_job(request: Request, body: JobPath) -> dict[str, Any]:
+    retried = retry_checked(get_store(request), own_job(request, body.job_id))
     if isinstance(retried, str):
-        return error(409, retried)
-    get_dispatcher(request).poke()
-    return JSONResponse(retried.to_public())
-
+        raise Refused(409, retried)
+    from_thread.run_sync(get_dispatcher(request).poke)
+    return retried.to_public()
 
 def retry_checked(store: Store, job: jobs.Job) -> jobs.Job | str:
     """Put a job back in the queue, or say why not. Shared with the MCP tool."""
@@ -92,7 +117,8 @@ def retry_checked(store: Store, job: jobs.Job) -> jobs.Job | str:
     return "only a finished, failed or cancelled job can be run again" if retried is None else retried
 
 
-async def delete_job(request: Request) -> Response:
+@route("POST /api/jobs/{job_id}/delete", summary="Delete a video", tag=TAG, raw_body=RAW, errors=(404,), mcp_http=PAGE_ONLY)
+async def delete_job(request: Request, body: JobPath) -> dict[str, Any]:
     """Takes the job out of every listing; restore_job puts it back, and the
     purge removes it and its files once the undo window has passed. A running
     job is stopped first, and comes back cancelled.
@@ -120,7 +146,8 @@ async def delete_job(request: Request) -> Response:
     return JSONResponse({"ok": True})
 
 
-async def restore_job(request: Request) -> Response:
+@route("POST /api/jobs/{job_id}/restore", summary="Restore a deleted video", tag=TAG, raw_body=RAW, errors=(403, 404, 409), mcp_http=PAGE_ONLY)
+async def restore_job(request: Request, body: JobPath) -> dict[str, Any]:
     """Undo delete_job or delete_batch, one job at a time, within the
     RESTORE_WINDOW. Someone else's job answers like a missing one."""
     if not await _csrf_ok(request):
@@ -146,7 +173,8 @@ async def _remove(request: Request, job: jobs.Job) -> None:
     await run(jobs.soft_delete_job, store, job.id, actor_from(request).user.id)
 
 
-async def delete_batch(request: Request) -> Response:
+@route("POST /api/batches/delete", summary="Delete a batch", tag=TAG, raw_body=RAW, errors=(400, 404), mcp_http=PAGE_ONLY)
+async def delete_batch(request: Request) -> dict[str, Any]:
     """Every video of one batch, and its combined deck. The videos can be put
     back one by one (restore_job); the combined deck is made from them, so it
     is simply made again. With delete_google, all their Google Slides decks go
@@ -204,7 +232,8 @@ def _drop_empty_combined(store, cfg, user_id: int, batch: str) -> None:
         files.delete_combined_files(cfg, combo.id)
 
 
-async def set_slide_excluded(request: Request) -> Response:
+@route("POST /api/jobs/{job_id}/slides/{n}/exclude", summary="Leave one slide out, or put it back", tag=TAG, raw_body=RAW, errors=(400, 404), mcp_http=PAGE_ONLY)
+async def set_slide_excluded(request: Request, body: SlidePath) -> dict[str, Any]:
     body = await read_json(request)
     if body is None:
         return bad_request("malformed request body")
@@ -223,28 +252,30 @@ async def set_slide_excluded(request: Request) -> Response:
     return JSONResponse({"ok": True, "included_count": len(updated.included_slides)})
 
 
-async def set_slides_excluded(request: Request) -> Response:
-    """Several slides at once: {slides: [n, ...], excluded: bool}."""
-    body = await read_json(request)
-    if body is None:
-        return bad_request("malformed request body")
-    if not check_csrf(request, body.get("csrf_token")):
-        return forbidden("invalid csrf token")
-    excluded, numbers = body.get("excluded"), body.get("slides")
-    if not isinstance(excluded, bool):
-        return bad_request("excluded must be true or false")
-    if not isinstance(numbers, list) or not all(isinstance(n, int) and not isinstance(n, bool) for n in numbers):
-        return bad_request("slides must be a list of slide numbers")
-    job = await owned_job(request)
-    if job is None:
-        return not_found("no such job")
-    updated = await run(jobs.set_slides_excluded, get_store(request), job.id, numbers, excluded)
+class SlidesExcluded(JobPath):
+    slides: Annotated[list[int], Meta(max_length=100000, description="Slide numbers, from get_job.")]
+    excluded: Annotated[bool, Meta(description="true leaves the slides out of the deck, false puts them back.")]
+
+
+class IncludedCount(Reply):
+    ok: bool
+    included_count: int
+
+
+@route(
+    "POST /api/jobs/{job_id}/slides/exclude", summary="Leave slides out, or put them back", tag=TAG, errors=(404,),
+    description="Choose which slides go in the deck. excluded: true leaves the numbered slides out, false puts them back.",
+    mcp="set_slides_excluded",
+)
+def set_slides_excluded(request: Request, body: SlidesExcluded) -> IncludedCount:
+    job = own_job(request, body.job_id)
+    updated = jobs.set_slides_excluded(get_store(request), job.id, body.slides, body.excluded)
     if updated is None:
-        return not_found("no such slide")
-    return JSONResponse({"ok": True, "included_count": len(updated.included_slides)})
+        raise Refused(404, "no such slide")
+    return IncludedCount(ok=True, included_count=len(updated.included_slides))
 
-
-async def detect_crop(request: Request) -> Response:
+@route("POST /api/jobs/{job_id}/crop/detect", summary="Find the slide area", tag=TAG, raw_body=RAW, errors=(404,), mcp_http=PAGE_ONLY)
+async def detect_crop(request: Request, body: JobPath) -> dict[str, Any]:
     """Where the slide area is -- a suggestion for Review to show, not applied."""
     body = await read_json(request)
     if body is None:
@@ -258,7 +289,8 @@ async def detect_crop(request: Request) -> Response:
     return JSONResponse({"box": list(found.box) if found.box else None, "reason": found.reason})
 
 
-async def set_crop(request: Request) -> Response:
+@route("POST /api/jobs/{job_id}/crop", summary="Crop a video's slides", tag=TAG, raw_body=RAW, errors=(400, 404, 409), mcp_http=PAGE_ONLY)
+async def set_crop(request: Request, body: JobPath) -> dict[str, Any]:
     """{box: [x0, y0, x1, y1] | null}: cut every slide to the box, as
     fractions of the frame, or go back to full frames."""
     body = await read_json(request)

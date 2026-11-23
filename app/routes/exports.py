@@ -7,12 +7,18 @@ zip on demand and stream the last-built deck.
 """
 from __future__ import annotations
 
+from typing import Annotated, Any
+
+from anyio import from_thread
+from msgspec import Meta
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
 
+from app.apidocs import ADMIN, PUBLIC, SESSION_ONLY, route
+from app.routes.video_types import PAGE_ONLY, RAW, TAG, CombinedPath, JobPath, SlidePath, UploadPath
 from app.core.config import Config
 from app.core.db import Store
-from app.core.security import check_csrf
+from app.core.security import actor_from, check_csrf
 from app.google import oauth
 from app.jobs import exports, files
 from app.models import google_accounts, jobs
@@ -27,6 +33,7 @@ from app.routes.helpers import (
     read_json,
     run,
     spawn,
+    Refused,
 )
 
 PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
@@ -40,27 +47,36 @@ def _google_ready(store, cfg, user_id: int) -> bool:
     return cfg.google_enabled and google_accounts.get_account(store, user_id) is not None
 
 
-async def start_export(request: Request) -> Response:
-    body = await read_json(request)
-    if body is None:
-        return bad_request("malformed request body")
-    if not check_csrf(request, body.get("csrf_token")):
-        return forbidden("invalid csrf token")
-    kinds = [kind for kind in jobs.EXPORT_KINDS if body.get(kind) is True]
-    if not kinds:
-        return bad_request("choose PowerPoint, PDF or Google Slides")
-    # Converting again replaces the job's Google deck unless a copy is asked for.
-    gslides_new = body.get("gslides_new") is True
+class StartExport(JobPath):
+    pptx: Annotated[bool, Meta(description="Make a PowerPoint.")] = False
+    pdf: Annotated[bool, Meta(description="Make a PDF.")] = False
+    gslides: Annotated[bool, Meta(description="Make a Google Slides deck (needs a Google account linked on the page).")] = False
+    gslides_new: Annotated[bool, Meta(description="Make a separate Google deck instead of replacing the video's one.")] = False
 
-    job = await owned_job(request)
-    if job is None:
-        return not_found("no such job")
-    cfg, store = get_config(request), get_store(request)
-    started = await run(start_checked, store, cfg, job, kinds)
+
+@route(
+    "POST /api/jobs/{job_id}/export", summary="Convert a video to a deck", tag=TAG, errors=(400, 404, 409),
+    description="Start making decks from a finished video's included slides: any of pptx, pdf, gslides. "
+    "It runs in the background; get_job reports each one's status.",
+    mcp="export_job",
+)
+def start_export(request: Request, body: StartExport) -> dict[str, Any]:
+    kinds = [kind for kind in jobs.EXPORT_KINDS if getattr(body, kind, False) is True]
+    if not kinds:
+        raise Refused(400, "choose PowerPoint, PDF or Google Slides")
+    store, cfg = get_store(request), get_config(request)
+    job = jobs.get_job(store, body.job_id)
+    if job is None or job.deleted or job.user_id != actor_from(request).user.id:
+        raise Refused(404, "no such job")
+    started = start_checked(store, cfg, job, kinds)
     if isinstance(started, str):
-        return error(409, started) if started != NOTHING_INCLUDED else bad_request(started)
-    spawn(request, run(exports.run_export, store, cfg, job.id, kinds, gslides_new))
-    return JSONResponse(started.to_public())
+        raise Refused(400 if started == NOTHING_INCLUDED else 409, started)
+
+    def begin() -> None:
+        spawn(request, run(exports.run_export, store, cfg, job.id, kinds, body.gslides_new))
+
+    from_thread.run_sync(begin)
+    return started.to_public()
 
 
 def start_checked(store: Store, cfg: Config, job: jobs.Job, kinds: list[str]) -> jobs.Job | str:
@@ -74,7 +90,8 @@ def start_checked(store: Store, cfg: Config, job: jobs.Job, kinds: list[str]) ->
     return "the job is not ready, or that export is already running" if started is None else started
 
 
-async def delete_gslides(request: Request) -> Response:
+@route("POST /api/jobs/{job_id}/gslides/delete", summary="Trash a video's Google Slides deck", tag=TAG, raw_body=RAW, errors=(404, 409), mcp_http=PAGE_ONLY)
+async def delete_gslides(request: Request, body: JobPath) -> dict[str, Any]:
     """Move the job's Google Slides deck to the Drive trash and forget it.
     The job and its slides stay; Convert makes a fresh deck afterwards."""
     body = await read_json(request)
@@ -99,7 +116,8 @@ async def delete_gslides(request: Request) -> Response:
     return JSONResponse(updated.to_public())
 
 
-async def download_pptx(request: Request) -> Response:
+@route("GET /api/jobs/{job_id}/download/pptx", summary="Download a video's PowerPoint", tag=TAG, reply_type="application/octet-stream", errors=(404,), mcp_http=PAGE_ONLY)
+async def download_pptx(request: Request, body: JobPath) -> Response:
     job = await owned_job(request)
     if job is None:
         return not_found("no such job")
@@ -110,7 +128,8 @@ async def download_pptx(request: Request) -> Response:
                         headers={"cache-control": "no-store"})
 
 
-async def download_pdf(request: Request) -> Response:
+@route("GET /api/jobs/{job_id}/download/pdf", summary="Download a video's PDF", tag=TAG, reply_type="application/octet-stream", errors=(404,), mcp_http=PAGE_ONLY)
+async def download_pdf(request: Request, body: JobPath) -> Response:
     job = await owned_job(request)
     if job is None:
         return not_found("no such job")
@@ -121,7 +140,8 @@ async def download_pdf(request: Request) -> Response:
                         headers={"cache-control": "no-store"})
 
 
-async def download_images(request: Request) -> Response:
+@route("GET /api/jobs/{job_id}/download/images", summary="Download a video's slide images", tag=TAG, reply_type="application/octet-stream", errors=(400, 404), mcp_http=PAGE_ONLY)
+async def download_images(request: Request, body: JobPath) -> Response:
     job = await owned_job(request)
     if job is None or job.status != jobs.STATUS_READY:
         return not_found("no such job")

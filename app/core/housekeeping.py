@@ -1,0 +1,84 @@
+"""The jobs the template itself runs (app/core/jobs.py): dropping what has
+expired, applying the activity log's retention, the scheduled backup, and
+clearing out files. An
+app adds its own the same way, from main.build_app.
+"""
+from __future__ import annotations
+
+from typing import Callable
+
+from app.core import config_live, db, logs
+from app.core import backup
+from app.core.jobs import Registry
+from app.models import credentials, login_tokens, sessions
+from app.models import api_keys
+from app.models import invite_links
+
+HOUR_SECONDS = 60 * 60
+
+
+def purge(store: db.Store) -> tuple[str, str]:
+    """Disable the accounts past their expiry and revoke their access (see
+    credentials.expire_due_accounts), then drop expired sessions, expired
+    login tokens, the API keys and invite
+    links that have been dead long enough to stop being worth listing, and old
+    webhook rows.
+    None of it is a correctness issue -- every one of those is already refused
+    on read, an expired account included -- so this is only here to make an
+    expiry final and keep the file from growing forever.
+
+    Every step runs even when one fails, so a damaged invite link cannot stop
+    expired sessions being dropped, and the errors are reported together."""
+    steps: tuple[tuple[str, Callable[[db.Store], int]], ...] = (
+        # First, so what an expiring account held goes in this same pass.
+        ("expired accounts", credentials.expire_due_accounts),
+        ("sessions", sessions.purge_expired_sessions),
+        ("login tokens", login_tokens.purge_expired_login_tokens),
+        ("api keys", api_keys.purge_dead_api_keys),
+        ("invite links", invite_links.purge_dead_invite_links),
+    )
+    removed: list[str] = []
+    errors: list[str] = []
+    for name, step in steps:
+        try:
+            count = step(store)
+        except Exception as error:  # noqa: BLE001 -- the next step still runs
+            errors.append(f"{name}: {error}")
+            continue
+        if count:
+            removed.append(f"{count} {name}")
+    note = f"removed {', '.join(removed)}" if removed else "nothing to remove"
+    if removed:
+        print(f"[purge] {note}", flush=True)
+    return note, "; ".join(errors)
+
+
+def prune_logs(logger: logs.Logger) -> tuple[str, str]:
+    """The activity log's retention: compress, expire, recycle."""
+    pruned = logger.prune()
+    if pruned["deleted"] or pruned["compressed"]:
+        print(f"[purge] logs: {pruned['deleted']} days deleted, {pruned['compressed']} compressed", flush=True)
+        logger.system(logs.LEVEL_INFO, "logs pruned", {"deleted": pruned["deleted"], "compressed": pruned["compressed"]})
+    return f"{pruned['deleted']} days deleted, {pruned['compressed']} compressed", ""
+
+
+def scheduled_backup(store: db.Store, settings: config_live.Holder, logger: logs.Logger) -> tuple[str, str]:
+    """The scheduled backup, when one is on and due. The job is hourly and
+    backups.interval_hours decides which of those passes write a file. The
+    settings are read on every pass, so switching it on needs no restart."""
+    cfg = settings.get()
+    if not cfg.backups.enabled:
+        return "off", ""
+    made, removed = backup.run_scheduled(store, cfg)
+    if made is None:
+        return "not due", ""
+    print(f"[backup] {made.path} ({made.size} bytes), {removed} old backups removed", flush=True)
+    logger.system(logs.LEVEL_INFO, "scheduled backup written", {"path": str(made.path), "bytes": made.size, "removed": removed})
+    return f"wrote {made.path.name}", ""
+
+
+def register(registry: Registry, store: db.Store, settings: config_live.Holder, logger: logs.Logger) -> None:
+    registry.register("purge", HOUR_SECONDS, lambda: purge(store))
+    if logger.enabled:
+        registry.register("prune-logs", HOUR_SECONDS, lambda: prune_logs(logger))
+    registry.register("backup", HOUR_SECONDS, lambda: scheduled_backup(store, settings, logger))

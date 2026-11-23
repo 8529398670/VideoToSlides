@@ -48,10 +48,10 @@ const Join = {
       }
     }
 
-    Dom.get( "join-name-form" ).addEventListener( "submit" , this.onName.bind( this ) );
+    Dom.onSubmit( Dom.get( "join-name-form" ) , this.onName.bind( this ) );
     Dom.get( "join-create-button" ).addEventListener( "click" , this.onCreate.bind( this ) );
     Dom.get( "join-back-button" ).addEventListener( "click" , this.step.bind( this , "name" ) );
-    Dom.get( "join-pin-form" ).addEventListener( "submit" , this.onPin.bind( this ) );
+    Dom.onSubmit( Dom.get( "join-pin-form" ) , this.onPin.bind( this ) );
     Dom.get( "join-pin-back-button" ).addEventListener( "click" , this.step.bind( this , "choose" ) );
     this.step( "name" );
   },
@@ -128,12 +128,12 @@ const Join = {
 
   onPin( event ) {
     event.preventDefault();
-    this.claim( Dom.get( "join-pin" ).value );
+    return this.claim( Dom.get( "join-pin" ).value );
   },
 
   async claim( pin ) {
     try {
-      await Api.joinClaim( this.credential() , this.picked.id , pin );
+      const result = await Api.joinClaim( this.credential() , this.picked.id , pin );
       this.done();
     } catch ( error ) {
       this.failed( error );
@@ -157,7 +157,7 @@ const Join = {
       this.invalid( error );
       return;
     }
-    App.showError( error.message );
+    App.showFieldError( error.message , { pin_needed: "join-pin" , pin_wrong: "join-pin" , bad_pin: "join-pin" } );
   },
 
   // replace, not assign: the link should not stay in the back button.

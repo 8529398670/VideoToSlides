@@ -18,9 +18,13 @@ from __future__ import annotations
 
 import os
 
+from typing import Any
+
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
+from app.apidocs import ADMIN, PUBLIC, SESSION_ONLY, route
+from app.routes.video_types import PAGE_ONLY, RAW, TAG, CombinedPath, JobPath, SlidePath, UploadPath
 from app.core.config import Config
 from app.core.security import actor_from, check_csrf
 from app.jobs import files
@@ -59,7 +63,8 @@ def _create_part_file(cfg: Config, upload_id: str) -> None:
     os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600))
 
 
-async def start_upload(request: Request) -> Response:
+@route("POST /api/uploads", summary="Start a video upload", tag=TAG, raw_body=RAW, errors=(400, 404), mcp_http=PAGE_ONLY)
+async def start_upload(request: Request) -> dict[str, Any]:
     body = await read_json(request)
     if body is None:
         return bad_request("malformed request body")
@@ -90,7 +95,8 @@ def _write_chunk(cfg: Config, upload_id: str, offset: int, data: bytes) -> None:
         handle.write(data)
 
 
-async def upload_chunk(request: Request) -> Response:
+@route("POST /api/uploads/{upload_id}/chunk", summary="Send the next piece of an upload", tag=TAG, body_type="application/octet-stream", errors=(400, 404, 409), mcp_http=PAGE_ONLY)
+async def upload_chunk(request: Request, body: UploadPath) -> dict[str, Any]:
     if not check_csrf(request, request.headers.get(CSRF_HEADER)):
         return forbidden("invalid csrf token")
     upload = await _owned_upload(request)
@@ -127,7 +133,8 @@ def _move_into_job(cfg: Config, upload: uploads.Upload, job_id: int, extension: 
     return name
 
 
-async def complete_upload(request: Request) -> Response:
+@route("POST /api/uploads/{upload_id}/complete", summary="Finish an upload", tag=TAG, raw_body=RAW, status=201, errors=(404, 409), mcp_http=PAGE_ONLY)
+async def complete_upload(request: Request, body: UploadPath) -> dict[str, Any]:
     body = await read_json(request)
     if body is None:
         return bad_request("malformed request body")
@@ -153,7 +160,8 @@ async def complete_upload(request: Request) -> Response:
     return JSONResponse(job.to_public(), status_code=201)
 
 
-async def abort_upload(request: Request) -> Response:
+@route("POST /api/uploads/{upload_id}/abort", summary="Abandon an upload", tag=TAG, raw_body=RAW, errors=(404,), mcp_http=PAGE_ONLY)
+async def abort_upload(request: Request, body: UploadPath) -> dict[str, Any]:
     body = await read_json(request)
     if body is None:
         return bad_request("malformed request body")

@@ -10,9 +10,13 @@ the rule throughout this app is that an API key never sets one.
 """
 from __future__ import annotations
 
+from typing import Any
+
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
+from app.apidocs import ADMIN, PUBLIC, SESSION_ONLY, route
+from app.routes.video_types import PAGE_ONLY, RAW, TAG, CombinedPath, JobPath, SlidePath, UploadPath
 from app.core import settings
 from app.core.logs import KIND_ADMIN
 from app.core.security import check_csrf
@@ -25,12 +29,14 @@ def base_config(request: Request):
     return request.app.state.settings.base()
 
 
-async def get_settings(request: Request) -> Response:
+@route("GET /api/settings", summary="Video settings", tag=TAG, role=ADMIN, mcp_http=PAGE_ONLY)
+async def get_settings(request: Request) -> dict[str, Any]:
     overrides = await run(settings_model.get_overrides, get_store(request))
     return JSONResponse(settings.describe(base_config(request), overrides))
 
 
-async def save_settings(request: Request) -> Response:
+@route("POST /api/settings", summary="Save video settings", tag=TAG, role=ADMIN, access=SESSION_ONLY, raw_body=RAW, errors=(400,))
+async def save_settings(request: Request) -> dict[str, Any]:
     body = await read_json(request)
     if body is None:
         return bad_request("malformed request body")

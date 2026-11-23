@@ -10,7 +10,7 @@ to a single process, SQLite does not.
 
 Every command goes through the same model functions the web routes use, so the
 rules hold whichever door a change comes through: disabling an account kills
-its sessions and unused login links, and an API key can never outrank the
+its sessions and live login links, and an API key can never outrank the
 account that owns it.
 """
 from __future__ import annotations
@@ -21,18 +21,25 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from app.core import bootstrap, config, db, logs, settings
+from app.core import bootstrap, config, db, rotate, settings
+from app.core import backup
+from app.core import logs
 from app.jobs import crops, files
 from app.pipeline import runner
-from app.models import api_keys, credentials, invite_links, jobs, login_tokens, users
+from app.models import credentials, jobs, login_tokens, users
+from app.models import api_keys
+from app.models import portal
+from app.models import invite_links
 from app.models import settings as settings_model
 
 USAGE = """manage -- account administration for VideoToSlides
 
 Usage:
   bootstrap-admin --name "Ada"          create the first admin + login link
-  create-login    --name "Grace" [--role user]
-  reissue-login   --user-id 3           fresh link for an existing user
+  create-login    --name "Grace" [--role user] [--uses 5|unlimited] [--expires 7d|never]
+  reissue-login   --user-id 3 [--uses 5|unlimited] [--expires 7d|never]
+                                        fresh link for an existing user; once and
+                                        30 minutes unless --uses/--expires say otherwise
   list-users                            id, name, role, status
   set-disabled    --user-id 3 [--enable]
   revoke-access   --user-id 3           end every session, login link and API key
@@ -54,6 +61,13 @@ Usage:
   link-playlist   --url URL [--user-id 3]
                                         record a playlist's link and order on videos
                                         added before decks carried them
+  backup          [--out path] [--include-key]
+                                        one file with the database, config.yaml and
+                                        storage, safe while the server runs
+  restore         --from path --yes [--key-file path]
+                                        put a backup back; the server must be stopped
+  rotate-key      --yes                 move to a new secret key; the server must be
+                                        stopped (in Docker: docker/rotate-key.sh)
   paths                                 where this app keeps its state
   logs            [--day 2026-11-02] [--q "status:5xx"] [--limit 50]
                                         the activity log: days, or one day's
@@ -68,8 +82,17 @@ can do what an admin can and a user-scoped one cannot. A key never outranks
 the account it belongs to. --days 0 means it never expires; omit --days to use
 the server's configured default.
 
-These work whether or not the server is running: the database is opened
-directly, which SQLite's WAL mode makes safe alongside a live server.
+A backup leaves secret.key out unless --include-key says otherwise, so keep a
+copy of the key apart from your backups. Without it a backup cannot be read.
+restore keeps what it replaces beside it, as app.db.before-restore-<time>. A
+backup made under an older key needs --key-file, naming that key.
+
+rotate-key re-encrypts the database, two-factor secrets and the activity log,
+and everyone has to sign in again. The old key stays as
+secret.key.retired-<time>, because every backup made before it still needs it.
+
+These work whether or not the server is running, except restore and rotate-key:
+the database is opened directly, which SQLite's WAL mode makes safe alongside a live server.
 
 Every command reads the same config.yaml and secret.key as the server (see
 "paths" for which). secret.key in particular must hold the key the data was
@@ -79,6 +102,20 @@ written with, or the stored records cannot be decrypted.
 
 class ManageError(Exception):
     """A command that cannot do what was asked. Shown as `error: <message>`."""
+
+
+def add_link_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--uses", default="", help="how many sign-ins the link allows: a number (1-1000) or unlimited (default once)")
+    parser.add_argument("--expires", default="", help="how long the link lasts: 30m, 12h, 7d, or never (default from config)")
+
+
+def link_options(cfg: config.Config, args: argparse.Namespace) -> login_tokens.LinkOptions:
+    """--uses and --expires, with the configured defaults filling the gaps."""
+    try:
+        max_uses, minutes = login_tokens.parse_link_flags(args.uses, args.expires)
+    except ValueError as problem:
+        raise ManageError(str(problem)) from None
+    return login_tokens.resolve_link(max_uses, minutes, cfg.login_token_ttl_seconds, cfg.multi_use_login_token_ttl_seconds)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -92,10 +129,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = commands.add_parser("create-login", help="create a user and print a login link")
     p.add_argument("--name", required=True, help="display name")
-    p.add_argument("--role", choices=[users.ROLE_USER, users.ROLE_ADMIN], default=users.ROLE_USER)
+    p.add_argument("--role", choices=[users.ROLE_VIEWER, users.ROLE_USER, users.ROLE_ADMIN], default=users.ROLE_USER)
+    add_link_arguments(p)
 
     p = commands.add_parser("reissue-login", help="fresh login link for an existing user")
     p.add_argument("--user-id", type=int, required=True)
+    add_link_arguments(p)
 
     commands.add_parser("list-users", help="id, name, role, status")
 
@@ -105,6 +144,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = commands.add_parser("revoke-access", help="end every session, login link and API key")
     p.add_argument("--user-id", type=int, required=True)
+
 
     p = commands.add_parser("delete-user", help="remove an account and everything it held")
     p.add_argument("--user-id", type=int, required=True)
@@ -119,10 +159,14 @@ def build_parser() -> argparse.ArgumentParser:
     p = commands.add_parser("create-key", help="mint an API key for an account")
     p.add_argument("--user-id", type=int, required=True, help="id of the account the key belongs to")
     p.add_argument("--name", required=True, help='what this key is for, e.g. "deploy bot"')
-    p.add_argument("--role", choices=[users.ROLE_USER, users.ROLE_ADMIN], default=users.ROLE_USER,
+    p.add_argument("--role", choices=[users.ROLE_VIEWER, users.ROLE_USER, users.ROLE_ADMIN], default=users.ROLE_USER,
                    help="never more than the account has")
     p.add_argument("--days", type=int, default=None,
                    help="lifetime in days; 0 never expires; omit for the server default")
+
+    p = commands.add_parser("portal-connect", help="ProjectPortal's own account and admin key, shown once")
+    p.add_argument("--name", default="ProjectPortal", help="the service account's name")
+    p.add_argument("--days", type=int, default=365, help="the key's lifetime in days, 1-365")
 
     p = commands.add_parser("revoke-key", help="kill one API key now, keep its record")
     p.add_argument("--key-id", required=True, help="id of the key to revoke (from list-keys)")
@@ -151,6 +195,19 @@ def build_parser() -> argparse.ArgumentParser:
     p = commands.add_parser("link-playlist", help="record a playlist's link and order on existing videos")
     p.add_argument("--url", required=True, help="the playlist (or channel tab) URL")
     p.add_argument("--user-id", type=int, default=None, help="only this user's jobs (default: everyone's)")
+
+    p = commands.add_parser("backup", help="one file with the database, config.yaml and storage")
+    p.add_argument("--out", default="", help="a file to write, or a folder to write into (default: the backups folder)")
+    p.add_argument("--include-key", action="store_true", help="put secret.key in the backup: anyone with the file can then read everything")
+
+    p = commands.add_parser("restore", help="put a backup back; the server must be stopped")
+    p.add_argument("--from", dest="source", required=True, help="the backup file")
+    p.add_argument("--key-file", default="", help="the key this backup was made with, if it is not the current one")
+    p.add_argument("--yes", action="store_true", help="confirm: the database and storage are replaced")
+
+    p = commands.add_parser("rotate-key", help="move to a new secret key; the server must be stopped")
+    p.add_argument("--new-key-file", default="", help="the new key, for docker/rotate-key.sh; empty means make one")
+    p.add_argument("--yes", action="store_true", help="confirm: everyone has to sign in again")
 
     commands.add_parser("paths", help="where this app keeps its state")
 
@@ -181,7 +238,21 @@ def run(arguments: list[str]) -> None:
         command_logs(cfg, args)
         return
 
-    store = db.open_store(cfg.database_path, cfg.secret_key, cfg.encrypt_at_rest)
+    if cfg.rotation_finished:
+        print(f"[secret] finished a key rotation that had been cut short; the new key is in {cfg.secret_file}", file=sys.stderr)
+    if args.command == "rotate-key":
+        command_rotate_key(cfg, args)
+        return
+    if cfg.rotation_pending:
+        raise ManageError(config.ROTATION_PENDING_MESSAGE)
+
+    # "restore" replaces the database, so it must not depend on opening it --
+    # it has to work on a database too damaged for anything else to read.
+    if args.command == "restore":
+        command_restore(cfg, args)
+        return
+
+    store = db.open_store(cfg.database_path, cfg.secret_key, cfg.encrypt_at_rest, cfg.app_dir / config.SERVER_LOCK_NAME)
     # A database written before the owner marker existed gets one here too,
     # so the owner rules hold for commands run before the server's first boot
     # on the new version.
@@ -200,6 +271,7 @@ def run(arguments: list[str]) -> None:
         "transfer-owner": command_transfer_owner,
         "list-keys": command_list_keys,
         "create-key": command_create_key,
+        "portal-connect": command_portal_connect,
         "revoke-key": command_revoke_key,
         "delete-key": command_delete_key,
         "create-invite": command_create_invite,
@@ -208,10 +280,12 @@ def run(arguments: list[str]) -> None:
         "detect-builds": command_detect_builds,
         "crop-job": command_crop_job,
         "link-playlist": command_link_playlist,
+        "backup": command_backup,
     }
     try:
         handlers[args.command](store, cfg, args)
     except (
+        backup.BackupError,
         db.DecodeError,
         credentials.OwnerProtectedError,
         users.NotAdminError,
@@ -235,22 +309,24 @@ def command_bootstrap_admin(store: db.Store, cfg: config.Config, args: argparse.
         print("An admin already exists. Re-run with --force to create another.")
         return
     user = users.create_user(store, args.name, users.ROLE_ADMIN)
-    credential = login_tokens.issue_login_token(store, user.id, cfg.login_token_ttl_seconds)
-    bootstrap.print_login_link(cfg, f"admin #{user.id} {user.display_name!r}", credential)
+    credential, info = login_tokens.issue_login_link(store, user.id, login_tokens.once(cfg.login_token_ttl_seconds))
+    bootstrap.print_login_link(cfg, f"admin #{user.id} {user.display_name!r}", credential, info)
 
 
 def command_create_login(store: db.Store, cfg: config.Config, args: argparse.Namespace) -> None:
     if not users.valid_display_name(args.name):
         raise ManageError("--name must be 1-80 characters")
+    options = link_options(cfg, args)
     user = users.create_user(store, args.name, args.role)
-    credential = login_tokens.issue_login_token(store, user.id, cfg.login_token_ttl_seconds)
-    bootstrap.print_login_link(cfg, f"{user.role} #{user.id} {user.display_name!r}", credential)
+    credential, info = login_tokens.issue_login_link(store, user.id, options)
+    bootstrap.print_login_link(cfg, f"{user.role} #{user.id} {user.display_name!r}", credential, info)
 
 
 def command_reissue_login(store: db.Store, cfg: config.Config, args: argparse.Namespace) -> None:
     user = require_user(store, args.user_id)
-    credential = login_tokens.issue_login_token(store, user.id, cfg.login_token_ttl_seconds)
-    bootstrap.print_login_link(cfg, f"{user.role} #{user.id} {user.display_name!r}", credential)
+    options = link_options(cfg, args)
+    credential, info = login_tokens.issue_login_link(store, user.id, options)
+    bootstrap.print_login_link(cfg, f"{user.role} #{user.id} {user.display_name!r}", credential, info)
 
 
 def command_list_users(store: db.Store, cfg: config.Config, args: argparse.Namespace) -> None:
@@ -270,7 +346,7 @@ def command_list_users(store: db.Store, cfg: config.Config, args: argparse.Names
 def command_set_disabled(store: db.Store, cfg: config.Config, args: argparse.Namespace) -> None:
     user = require_user(store, args.user_id)
     disabled = not args.enable
-    # Disabling deletes the account's sessions and unused login links in the
+    # Disabling deletes the account's sessions and live login links in the
     # same transaction -- see credentials.set_user_disabled.
     credentials.set_user_disabled(store, user.id, disabled)
     print(f"user #{user.id} ({user.display_name}) disabled={str(disabled).lower()}")
@@ -288,7 +364,8 @@ def command_revoke_access(store: db.Store, cfg: config.Config, args: argparse.Na
         raise ManageError(f"no user with id {user.id}")
     print(
         f"user #{user.id} ({user.display_name}): ended {revoked.sessions} sessions, deleted "
-        f"{revoked.login_links} unused login links, revoked {revoked.api_keys} API keys"
+        f"{revoked.login_links} live login links"
+        f", revoked {revoked.api_keys} API keys"
     )
     print(f"To let them back in: python -m app manage reissue-login --user-id {user.id}")
 
@@ -309,7 +386,8 @@ def command_delete_user(store: db.Store, cfg: config.Config, args: argparse.Name
         raise ManageError(f"no user with id {user.id}")
     print(
         f"user #{user.id} ({user.display_name}) deleted, with {removed.sessions} sessions, "
-        f"{removed.login_links} login links and {removed.api_keys} API keys"
+        f"{removed.login_links} login links"
+        f" and {removed.api_keys} API keys"
     )
 
 
@@ -327,6 +405,8 @@ def command_create_invite(store: db.Store, cfg: config.Config, args: argparse.Na
     if issued is None:
         raise ManageError(f"no user with id {args.user_id}")
     credential, link = issued
+    if not cfg.invite_links_enabled:
+        print("note: auth.invite_links is off, so this link answers 404 until it is switched on")
     bootstrap.print_invite_link(cfg, f"{link.label!r}, {link.max_uses} places", credential, format_time(link.expires_at))
 
 
@@ -362,6 +442,27 @@ def command_list_keys(store: db.Store, cfg: config.Config, args: argparse.Namesp
             key.id, key.name, key.role, names.get(key.user_id, f"#{key.user_id}"), key_status(key),
             format_time(key.last_used_at), format_time(key.expires_at),
         ))
+
+
+def command_portal_connect(store: db.Store, cfg: config.Config, args: argparse.Namespace) -> None:
+    """The owner's Connect on the API keys screen, for a headless install:
+    ProjectPortal's service account (made when there is none by that name)
+    and one admin key for it that may make keys, shown once. The shell is
+    the owner's say-so."""
+    if not cfg.api_keys_enabled:
+        raise ManageError("api keys are disabled on this server (auth.api_keys: false)")
+    if not 1 <= args.days <= 365:
+        raise ManageError("--days must be 1-365")
+    try:
+        credential, key, user = portal.connect_portal(store, None, args.name, args.days * 24 * 60 * 60)
+    except (portal.BadPortalNameError, users.OwnerRequiredError, api_keys.APIKeyError) as error:
+        raise ManageError(str(error) or "there is no owner yet") from None
+    bootstrap.print_api_key(
+        cfg,
+        f"ProjectPortal's admin key {key.name!r} for #{user.id} {user.display_name!r} -- paste it into ProjectPortal: Catalog, this app, Admin key",
+        credential,
+        format_time(key.expires_at),
+    )
 
 
 def command_create_key(store: db.Store, cfg: config.Config, args: argparse.Namespace) -> None:
@@ -405,6 +506,66 @@ def command_delete_key(store: db.Store, cfg: config.Config, args: argparse.Names
     if key is None or not api_keys.purge_api_key(store, key.id):
         raise ManageError(f"no api key with id {args.key_id}")
     print(f"api key {key.id} ({key.name!r}, owner #{key.user_id}) deleted -- it stops working immediately")
+
+
+def command_backup(store: db.Store, cfg: config.Config, args: argparse.Namespace) -> None:
+    result = backup.create(store, cfg, out=args.out, include_key=args.include_key)
+    print(f"Backup written: {result.path} ({result.size} bytes)")
+    if result.manifest.contains_key:
+        print("WARNING: it includes secret.key. Anyone holding this file can read all the data.")
+    else:
+        print(f"secret.key is NOT in it. It needs the key with fingerprint {result.manifest.key_fingerprint}:")
+        print("keep a copy of secret.key somewhere safe, apart from this file.")
+    if not result.manifest.encrypt_at_rest:
+        print("server.encrypt_at_rest is off, so the database in this backup is not encrypted.")
+
+
+def command_restore(cfg: config.Config, args: argparse.Namespace) -> None:
+    if not args.yes:
+        raise ManageError("restore replaces the database and storage; pass --yes to confirm")
+    try:
+        result = backup.restore(cfg, args.source, key_file=args.key_file)
+    except backup.BackupError as error:
+        raise ManageError(str(error)) from None
+    print(f"Restored the backup from {result.manifest.created_at}.")
+    if result.rekeyed:
+        print("It was made under another key and has been moved onto the current one.")
+        print("Everyone has to sign in again, because their cookies were sealed with the other key.")
+    if result.saved_database:
+        print(f"The database it replaced: {result.saved_database}")
+    if result.saved_storage:
+        print(f"The storage it replaced:  {result.saved_storage}")
+    if result.saved_config:
+        print(f"config.yaml was left as it is; the backup's copy is at {result.saved_config}")
+
+
+def command_rotate_key(cfg: config.Config, args: argparse.Namespace) -> None:
+    # Loading the config just finished a rotation that was cut short, which is
+    # what this command was probably run to do. Rotating again on top of it
+    # is not.
+    if cfg.rotation_finished:
+        print("That finished the rotation that was cut short. Run this again to rotate once more.")
+        return
+    if not args.yes:
+        raise ManageError("rotate-key signs everyone out and needs the server stopped; pass --yes to confirm")
+    try:
+        result = rotate.run(cfg, new_key_file=args.new_key_file)
+    except rotate.RotateError as error:
+        raise ManageError(str(error)) from None
+    if result.resumed:
+        print("Finished moving the data onto the new key.")
+        return
+    print(f"The data is on the new key (fingerprint {result.new_fingerprint}, was {result.old_fingerprint}).")
+    if cfg.encrypt_at_rest:
+        print(f"Re-encrypted the database and {result.log_files} log files.")
+    if args.new_key_file:
+        return
+    print(f"The new key is in {cfg.secret_file}: back it up.")
+    print("Everyone has to sign in again.")
+    if result.retired_key:
+        print(f"The old key is kept at {result.retired_key}")
+        print("Backups made before now still need it: `manage restore --key-file` takes it. Delete it")
+        print("once those backups no longer matter, and do not keep it beside them.")
 
 
 def command_logs(cfg: config.Config, args: argparse.Namespace) -> None:
@@ -543,6 +704,7 @@ def command_paths(cfg: config.Config) -> None:
     print(f"{'database':<14} {cfg.database_path}  (plus -wal and -shm files while in use)")
     print(f"{'storage':<14} {cfg.storage_dir}")
     print(f"{'logs':<14} {cfg.logs.dir}")
+    print(f"{'backups':<14} {cfg.backups.dir}")
     print(f"{'static':<14} {cfg.static_dir}{note(cfg.static_dir)}")
     print(f"{'language':<14} {cfg.language_file}{note(cfg.language_file)}")
     if cfg.config_warning:
@@ -558,4 +720,5 @@ def command_paths(cfg: config.Config) -> None:
     else:
         print("secret.key is NOT in the app dir. Back up config.yaml, secret.key and the app")
         print("dir together; app.db is unreadable without secret.key.")
-    print("Stop the server before copying app.db, or the copy can miss writes still in app.db-wal.")
+    print("`manage backup` is safe while the server runs. Copying app.db by hand is not: the")
+    print("copy can miss writes still in app.db-wal.")

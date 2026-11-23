@@ -78,4 +78,7 @@ $RECYCLE.BIN/
 # (config.yaml can hold that client's secret), and a local scratch script.
 *.json
 !app/tests/*.json
+# The generated API and MCP references (scripts/api_docs.sh) are committed.
+!config/api.json
+!config/mcp.json
 example.py

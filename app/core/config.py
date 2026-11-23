@@ -44,6 +44,10 @@ from app.core.layout import PINNED, in_container
 # than a setting because it is how config.yaml itself is found.
 APP_SLUG = "videotoslides"
 
+# What everything but the rotation itself says when one was left half way
+# inside the container.
+ROTATION_PENDING_MESSAGE = "a key rotation was cut short -- run docker/rotate-key.sh on the host to finish it"
+
 # Filenames this app uses. Everything it persists lives under the app
 # directory -- see default_app_dir for why.
 # The folder of a source checkout that holds config.yaml, config.example.yaml,
@@ -53,6 +57,9 @@ CONFIG_FILE_NAME = "config.yaml"
 DATABASE_FILE_NAME = "app.db"
 STORAGE_DIR_NAME = "storage"
 LOGS_DIR_NAME = "logs"
+BACKUPS_DIR_NAME = "backups"
+# Held by the running server. See app/core/server_lock.py.
+SERVER_LOCK_NAME = "server.lock"
 LANGUAGE_FILE_NAME = "language.yaml"
 # Beside config.yaml. See config_secret.secret_path_for.
 SECRET_FILE_NAME = "secret.key"
@@ -101,6 +108,9 @@ class ValidationError(ConfigError):
 @dataclass
 class AppSection:
     name: str
+    repo: str
+    description: str
+    show_about: bool
 
 
 @dataclass
@@ -120,7 +130,11 @@ class ServerSection:
     body_limit_bytes: int
     rate_limit_max: int
     rate_limit_window_seconds: int
+    rate_limit_signin_max: int
     mcp: bool
+    maintenance: str
+    announcement: str
+    live_reload: str
     # Deprecated: the key lives in secret.key. This is read only so that a
     # config.yaml from before the move can be migrated
     # (config_secret.migrate_legacy_secret); defaults.yaml has no such key,
@@ -131,9 +145,12 @@ class ServerSection:
 @dataclass
 class AuthSection:
     session_ttl_seconds: int
+    session_max_age_seconds: int
     login_token_ttl_seconds: int
+    multi_use_login_token_ttl_seconds: int
     api_keys: bool
     api_key_ttl_seconds: int
+    invite_links: bool
 
 
 @dataclass
@@ -181,6 +198,18 @@ class LogsSection:
 
 
 @dataclass
+class BackupsSection:
+    enabled: bool
+    interval_hours: int
+    keep: int
+
+
+@dataclass
+class MetricsSection:
+    enabled: bool
+
+
+@dataclass
 class DockerSection:
     image: str
     container: str
@@ -204,6 +233,8 @@ class File:
     youtube: YoutubeSection
     google: GoogleSection
     logs: LogsSection
+    backups: BackupsSection
+    metrics: MetricsSection
     docker: DockerSection
 
 
@@ -226,6 +257,8 @@ SECTIONS: dict[str, type] = {
     "youtube": YoutubeSection,
     "google": GoogleSection,
     "logs": LogsSection,
+    "backups": BackupsSection,
+    "metrics": MetricsSection,
     "docker": DockerSection,
 }
 
@@ -250,6 +283,19 @@ class LogsConfig:
     static_assets: bool = False
     ui_clicks: bool = True
     echo: bool = True
+
+
+@dataclass(frozen=True)
+class BackupsConfig:
+    """config.yaml's backups section, resolved. dir is where every backup
+    goes unless `manage backup --out` says otherwise (<app_dir>/backups,
+    created 0700 the first time something is written there). See
+    app/core/backup.py."""
+
+    enabled: bool = False
+    dir: Path = Path(BACKUPS_DIR_NAME)
+    interval_hours: int = 24
+    keep: int = 7
 
 
 @dataclass(frozen=True)
@@ -307,7 +353,11 @@ class Config:
     cookie_name: str
 
     session_ttl_seconds: int
+    session_max_age_seconds: int
     login_token_ttl_seconds: int
+    # The default expiry of a link that works more than once (see
+    # login_tokens.resolve_link).
+    multi_use_login_token_ttl_seconds: int
 
     # Whether the Authorization: Bearer header is believed at all, and whether
     # the endpoints that mint keys exist. Off stops existing keys from
@@ -318,6 +368,10 @@ class Config:
     # forgotten key eventually stops being a live credential.
     api_key_ttl_seconds: int
 
+    # Whether /join and every invite route answer, and whether a PIN can be
+    # set. Off keeps the links and PINs, the same way.
+    invite_links_enabled: bool
+
     # Encrypts session cookie payloads and, when encrypt_at_rest is on, every
     # record written to the database. Losing it means losing the data.
     secret_key: str = field(repr=False)
@@ -325,6 +379,8 @@ class Config:
 
     rate_limit_max: int = 120
     rate_limit_window_seconds: int = 60
+    # The separate budget for signing in and joining.
+    rate_limit_signin_max: int = 60
     body_limit_bytes: int = 1048576
 
     # proxy_header is believed only when trust_proxy is on *and* the
@@ -332,9 +388,23 @@ class Config:
     # ranges). The switch alone would let any client that reaches the server
     # directly name its own IP and walk past the rate limiter, so validate()
     # refuses one without the other.
-    trust_proxy: bool = False
-    trusted_proxies: tuple[str, ...] = ()
-    proxy_header: str = "X-Forwarded-For"
+    trust_proxy: bool = True
+    trusted_proxies: tuple[str, ...] = ("172.17.0.1", "127.0.0.1", "::1")
+    proxy_header: str = "CF-Connecting-IP"
+
+    # server.maintenance: see app/core/maintenance.py.
+    maintenance: str = "none"
+    # server.announcement: one line on every signed-in page.
+    announcement: str = ""
+    # server.live_reload: auto, always or never. See live_reloads.
+    live_reload: str = "auto"
+    # app.repo without a trailing / or .git: where the source lives. Empty
+    # when it is not set. See repo_file.
+    repo: str = ""
+    # app.description.
+    description: str = ""
+    # app.show_about: About in the menu.
+    show_about: bool = False
 
     # Video processing. scan_workers is already resolved: 0 in the file means
     # "CPU cores minus one", and that is worked out here, once.
@@ -382,8 +452,15 @@ class Config:
     # api_keys_enabled off it is not registered either.
     mcp_enabled: bool = True
 
+    # Whether GET /metrics exists. It answers only an admin API key, so with
+    # api_keys_enabled off it answers 404 too.
+    metrics_enabled: bool = False
+
     # The activity log's settings; see app/core/logs.py.
     logs: LogsConfig = field(default_factory=LogsConfig)
+
+    # The scheduled backup's settings; see app/core/backup.py.
+    backups: BackupsConfig = field(default_factory=BackupsConfig)
 
     # secret.key, beside config_file: the one file besides the app directory
     # that a backup must include. secret_created is true when this run
@@ -393,13 +470,39 @@ class Config:
     secret_created: bool = False
     secret_migrated: bool = False
 
+    # rotation_finished is true when this load completed a key rotation that
+    # had been cut short. rotation_pending is the same discovery inside the
+    # container, which cannot complete one: docker/rotate-key.sh does, on the
+    # host. See config_secret.py.
+    rotation_finished: bool = False
+    rotation_pending: bool = False
+
     # What this was built from, for config_live.Holder.
     file: Any = field(default=None, repr=False, compare=False)
     raw: str = field(default="", repr=False, compare=False)
 
     @property
+    def session_cookie_name(self) -> str:
+        """The session cookie's name: server.cookie_name, with the __Host-
+        prefix whenever cookies are Secure. A browser only accepts a __Host-
+        cookie that is Secure, has Path=/ and names no Domain, so a page on a
+        sibling subdomain cannot plant one here and sign the visitor in as
+        someone else. Switching secure_cookies therefore signs everyone out."""
+        return f"__Host-{self.cookie_name}" if self.secure_cookies else self.cookie_name
+
+    @property
     def listen_address(self) -> str:
         return f"{self.host}:{self.port}"
+
+    def live_reloads(self, version: str) -> bool:
+        """Whether open pages are told about frontend changes, for a build
+        stamped version. auto means a build being worked on: unstamped.
+        Values are not on/off because YAML reads those as true/false."""
+        if self.live_reload == "always":
+            return True
+        if self.live_reload == "never":
+            return False
+        return version == "dev"
 
 
 # ---------------------------------------------------------------------------
@@ -621,6 +724,42 @@ _RESTART = re.compile(r"^(no|always|unless-stopped|on-failure(:[0-9]+)?)$")
 _SIZE = re.compile(r"^[0-9]+[bkmgBKMG]?$")
 _CPUS = re.compile(r"^[0-9]+(\.[0-9]+)?$")
 _SECRET = re.compile(r"^[0-9a-fA-F]{64}$")
+# The whole of an accepted server.public_url: a plain hostname or IP (IPv6 in
+# brackets), an optional port, an optional trailing /. Nothing else, because
+# scripts\run.bat and login.bat print the URL, and cmd would run what follows
+# a & | < > ^ % or ".
+_ORIGIN = re.compile(r"^(?i:https?)://([A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,5})?/?$")
+
+
+def _valid_repo(value: str) -> bool:
+    if value == "":
+        return True
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        return False
+    return (
+        parts.scheme == "https"
+        and bool(parts.hostname)
+        and not parts.query
+        and not parts.fragment
+        and parts.username is None
+        and not any(c in value for c in ' \n\r\t"<>')
+    )
+
+
+def clean_repo(value: str) -> str:
+    """app.repo as links are built from it: no trailing / or .git."""
+    value = value.strip().rstrip("/")
+    return value[: -len(".git")] if value.endswith(".git") else value
+
+
+def repo_file(cfg: "Config", path: str) -> str:
+    """The address of one file in app.repo, on its default branch (GitHub and
+    GitLab both read HEAD as that), or "" when there is no repo."""
+    if not cfg.repo:
+        return ""
+    return cfg.repo + "/blob/HEAD/" + path.lstrip("/")
 
 
 def _valid_public_url(value: str) -> bool:
@@ -637,6 +776,7 @@ def _valid_public_url(value: str) -> bool:
         and not parts.query
         and not parts.fragment
         and parts.username is None
+        and _ORIGIN.fullmatch(value) is not None
     )
 
 
@@ -653,6 +793,18 @@ def _proxy_network(value: str) -> ipaddress.IPv4Network | ipaddress.IPv6Network 
         return ipaddress.ip_network(value.strip(), strict=False)
     except ValueError:
         return None
+
+
+def _narrow_enough_proxy(network: ipaddress.IPv4Network | ipaddress.IPv6Network) -> bool:
+    """A trusted range no wider than /8 for IPv4 or /16 for IPv6 (an IPv4
+    range written as IPv6, ::ffff:a.b.c.d/n, counts as IPv4). Refusing only
+    /0 missed 0.0.0.0/1 with 128.0.0.0/1, which trusts every address just the
+    same. Cloudflare's widest ranges are /13 and /29."""
+    if network.version == 4:
+        return network.prefixlen >= 8
+    if network.prefixlen >= 96 and network.network_address.ipv4_mapped is not None:
+        return network.prefixlen >= 96 + 8
+    return network.prefixlen >= 16
 
 
 def trusted_proxy_networks(cfg: "Config") -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
@@ -676,6 +828,12 @@ def validate(file: File) -> list[str]:
         return value.strip() != "" and not any(c in value for c in ":\n\r")
 
     check(file.app.name.strip() != "", "app.name must not be empty")
+    check(
+        _valid_repo(file.app.repo),
+        f"app.repo {file.app.repo!r} must be empty or a repository address like "
+        "https://github.com/you/app (https, no query)",
+    )
+    check(len(file.app.description) <= 500, "app.description must be 500 characters or fewer")
 
     server = file.server
     check(server.host.strip() != "", "server.host must not be empty")
@@ -683,7 +841,7 @@ def validate(file: File) -> list[str]:
     check(
         _valid_public_url(server.public_url),
         f"server.public_url {server.public_url!r} must be empty or a bare origin like "
-        "https://app.example.com (http or https, no path)",
+        "https://app.example.com (http or https, a plain hostname or IP, optional port, no path)",
     )
     check(server.cookie_name.strip() != "", "server.cookie_name must not be empty")
     check(server.proxy_header.strip() != "", "server.proxy_header must not be empty")
@@ -696,16 +854,26 @@ def validate(file: File) -> list[str]:
         network = _proxy_network(entry)
         check(network is not None, f"server.trusted_proxies entry {entry!r} must be an IP address or a CIDR range like 10.0.0.0/8")
         check(
-            network is None or network.prefixlen > 0,
-            f"server.trusted_proxies entry {entry!r} trusts every address, which lets any client forge its own IP",
+            network is None or _narrow_enough_proxy(network),
+            f"server.trusted_proxies entry {entry!r} is wider than /8 (IPv4) or /16 (IPv6), so it trusts addresses "
+            "that are not your proxy and lets them forge their own IP -- name the proxy's own address",
         )
     check(server.body_limit_bytes > 0, "server.body_limit_bytes must be positive")
     check(server.rate_limit_max > 0, "server.rate_limit_max must be positive")
     check(server.rate_limit_window_seconds > 0, "server.rate_limit_window_seconds must be positive")
+    check(server.rate_limit_signin_max > 0, "server.rate_limit_signin_max must be positive")
+    check(server.maintenance in ("none", "read_only", "full"), "server.maintenance must be none, read_only or full")
+    check(server.live_reload in ("auto", "always", "never"), "server.live_reload must be auto, always or never")
+    check(len(server.announcement) <= 500, "server.announcement must be 500 characters or fewer")
 
     auth = file.auth
     check(auth.session_ttl_seconds > 0, "auth.session_ttl_seconds must be positive")
+    check(
+        auth.session_max_age_seconds >= auth.session_ttl_seconds,
+        "auth.session_max_age_seconds must be at least auth.session_ttl_seconds",
+    )
     check(auth.login_token_ttl_seconds > 0, "auth.login_token_ttl_seconds must be positive")
+    check(auth.multi_use_login_token_ttl_seconds > 0, "auth.multi_use_login_token_ttl_seconds must be positive")
     check(auth.api_key_ttl_seconds > 0, "auth.api_key_ttl_seconds must be positive")
 
     jobs = file.jobs
@@ -738,6 +906,11 @@ def validate(file: File) -> list[str]:
     check(logs.max_total_mb >= 1, "logs.max_total_mb must be positive")
     check(1 <= logs.max_file_mb <= logs.max_total_mb, "logs.max_file_mb must be positive and no more than logs.max_total_mb")
     check(logs.compress_after_days >= 0, "logs.compress_after_days must be 0 (never) or more")
+
+
+    backups = file.backups
+    check(backups.interval_hours >= 1, f"backups.interval_hours must be at least 1, got {backups.interval_hours}")
+    check(backups.keep >= 1, f"backups.keep must be at least 1, got {backups.keep}")
 
     docker = file.docker
     check(bool(_IMAGE.match(docker.image)), f"docker.image {docker.image!r} is not a valid lowercase image name")
@@ -891,6 +1064,22 @@ def load_path(path: Path, exists: bool) -> Config:
 
     file = read_file(path)
     paths = resolve_paths(file, path)
+
+    # A key rotation cut short: the data may already be on the new key, so
+    # this has to finish before the key is read. Inside the container
+    # secret.key cannot be written, so it is left for docker/rotate-key.sh.
+    rotation_pending = False
+    rotation_finished = False
+    if config_secret.rotation_pending(paths.app_dir):
+        if in_container():
+            rotation_pending = True
+        else:
+            try:
+                config_secret.finish_rotation(paths.app_dir, paths.database_path, path)
+            except OSError as error:
+                raise ConfigError(f"could not finish an interrupted key rotation: {error}") from None
+            rotation_finished = True
+
     secret = config_secret.resolve_secret(file, path, paths.database_path)
     if secret.rewrote:
         # The migration took the key's line out of config.yaml: build from
@@ -920,6 +1109,8 @@ def load_path(path: Path, exists: bool) -> Config:
         config_warning=warning,
         secret_created=secret.created,
         secret_migrated=secret.migrated,
+        rotation_pending=rotation_pending,
+        rotation_finished=rotation_finished,
         raw=raw,
     )
 
@@ -971,13 +1162,17 @@ def build_config(file: File, path: Path, paths: "Paths", secret_key: str) -> Con
         secure_cookies=file.server.secure_cookies,
         cookie_name=file.server.cookie_name,
         session_ttl_seconds=file.auth.session_ttl_seconds,
+        session_max_age_seconds=file.auth.session_max_age_seconds,
         login_token_ttl_seconds=file.auth.login_token_ttl_seconds,
+        multi_use_login_token_ttl_seconds=file.auth.multi_use_login_token_ttl_seconds,
         api_keys_enabled=file.auth.api_keys,
+        invite_links_enabled=file.auth.invite_links,
         api_key_ttl_seconds=file.auth.api_key_ttl_seconds,
         secret_key=secret_key,
         encrypt_at_rest=file.server.encrypt_at_rest,
         rate_limit_max=file.server.rate_limit_max,
         rate_limit_window_seconds=file.server.rate_limit_window_seconds,
+        rate_limit_signin_max=file.server.rate_limit_signin_max,
         body_limit_bytes=file.server.body_limit_bytes,
         trust_proxy=file.server.trust_proxy,
         trusted_proxies=tuple(entry.strip() for entry in file.server.trusted_proxies),
@@ -985,6 +1180,13 @@ def build_config(file: File, path: Path, paths: "Paths", secret_key: str) -> Con
         **project_values(file, file.server.port),
         upload_chunk_bytes=file.uploads.chunk_bytes,
         mcp_enabled=file.server.mcp,
+        maintenance=file.server.maintenance,
+        announcement=file.server.announcement,
+        live_reload=file.server.live_reload,
+        repo=clean_repo(file.app.repo),
+        description=file.app.description,
+        show_about=file.app.show_about,
+        metrics_enabled=file.metrics.enabled,
         logs=LogsConfig(
             enabled=file.logs.enabled,
             dir=paths.app_dir / LOGS_DIR_NAME,
@@ -995,6 +1197,12 @@ def build_config(file: File, path: Path, paths: "Paths", secret_key: str) -> Con
             static_assets=file.logs.static_assets,
             ui_clicks=file.logs.ui_clicks,
             echo=file.logs.echo,
+        ),
+        backups=BackupsConfig(
+            enabled=file.backups.enabled,
+            dir=paths.app_dir / BACKUPS_DIR_NAME,
+            interval_hours=file.backups.interval_hours,
+            keep=file.backups.keep,
         ),
         secret_file=config_secret.secret_path_for(path),
         file=file,

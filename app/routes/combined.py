@@ -8,9 +8,13 @@ must be the caller's own.
 """
 from __future__ import annotations
 
+from typing import Any
+
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
 
+from app.apidocs import ADMIN, PUBLIC, SESSION_ONLY, route
+from app.routes.video_types import PAGE_ONLY, RAW, TAG, CombinedPath, JobPath, SlidePath, UploadPath
 from app.core.security import actor_from, check_csrf
 from app.google import oauth
 from app.jobs import exports, files
@@ -58,12 +62,14 @@ async def _owned(request: Request) -> combined.Combined | None:
     return combo
 
 
-async def list_combined(request: Request) -> Response:
+@route("GET /api/combined", summary="List combined decks", tag=TAG, mcp_http=PAGE_ONLY)
+async def list_combined(request: Request) -> list[dict[str, Any]]:
     found = await run(combined.list_for_user, get_store(request), actor_from(request).user.id)
     return JSONResponse([combo.to_public() for combo in found])
 
 
-async def start_combined_export(request: Request) -> Response:
+@route("POST /api/combined", summary="Combine a batch into one deck", tag=TAG, raw_body=RAW, errors=(400, 404, 409), mcp_http=PAGE_ONLY)
+async def start_combined_export(request: Request) -> dict[str, Any]:
     body = await _checked_body(request)
     if body is None:
         return forbidden("invalid csrf token")
@@ -102,7 +108,8 @@ async def start_combined_export(request: Request) -> Response:
     return JSONResponse(started.to_public())
 
 
-async def download_combined_pptx(request: Request) -> Response:
+@route("GET /api/combined/{combined_id}/download/pptx", summary="Download a combined PowerPoint", tag=TAG, reply_type="application/octet-stream", errors=(404,), mcp_http=PAGE_ONLY)
+async def download_combined_pptx(request: Request, body: CombinedPath) -> Response:
     combo = await _owned(request)
     if combo is None:
         return not_found("no such combined deck")
@@ -113,7 +120,8 @@ async def download_combined_pptx(request: Request) -> Response:
                         headers={"cache-control": "no-store"})
 
 
-async def download_combined_pdf(request: Request) -> Response:
+@route("GET /api/combined/{combined_id}/download/pdf", summary="Download a combined PDF", tag=TAG, reply_type="application/octet-stream", errors=(404,), mcp_http=PAGE_ONLY)
+async def download_combined_pdf(request: Request, body: CombinedPath) -> Response:
     combo = await _owned(request)
     if combo is None:
         return not_found("no such combined deck")
@@ -124,7 +132,8 @@ async def download_combined_pdf(request: Request) -> Response:
                         headers={"cache-control": "no-store"})
 
 
-async def delete_combined_gslides(request: Request) -> Response:
+@route("POST /api/combined/{combined_id}/gslides/delete", summary="Trash a combined Google Slides deck", tag=TAG, raw_body=RAW, errors=(404, 409), mcp_http=PAGE_ONLY)
+async def delete_combined_gslides(request: Request, body: CombinedPath) -> dict[str, Any]:
     """Trash the combined Google deck and forget it; the videos stay."""
     if await _checked_body(request) is None:
         return forbidden("invalid csrf token")

@@ -9,6 +9,10 @@ from __future__ import annotations
 
 from typing import Any
 
+from typing import Annotated
+
+from anyio import from_thread
+from msgspec import Meta
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
@@ -16,7 +20,10 @@ from app.core.config import Config
 from app.core.db import Store
 from app.core.security import actor_from, check_csrf
 from app.models import jobs
-from app.routes.helpers import bad_request, forbidden, get_config, get_dispatcher, get_store, not_found, read_json, run
+from app.apidocs import Reply, route
+from app.apidocs import Request as RequestType
+from app.routes.helpers import Refused, get_config, get_dispatcher, get_store
+from app.routes.video_types import TAG
 from app.sources import youtube
 
 
@@ -38,18 +45,28 @@ def queue_url(store: Store, cfg: Config, user_id: int, raw_url: Any) -> list[job
     return _queue(store, user_id, playlist, entries)
 
 
-async def add_youtube(request: Request) -> Response:
+class AddYoutube(RequestType):
+    url: Annotated[str, Meta(min_length=1, max_length=2048, description="A YouTube video, playlist or channel tab address.")]
+
+
+class Queued(Reply):
+    batch: str | None
+    jobs: list[dict[str, Any]]
+
+
+@route(
+    "POST /api/jobs/youtube", summary="Add a YouTube video or playlist", tag=TAG, status=201, errors=(400, 404),
+    description="Queue a YouTube video, playlist or channel tab for slide extraction: one job per video. "
+    "It runs in the background; follow it with list_jobs.",
+    mcp="add_youtube",
+)
+def add_youtube(request: Request, body: AddYoutube) -> Queued:
     cfg = get_config(request)
     if not cfg.youtube_enabled:
-        return not_found("YouTube import is switched off")
-    body = await read_json(request)
-    if body is None:
-        return bad_request("malformed request body")
-    if not check_csrf(request, body.get("csrf_token")):
-        return forbidden("invalid csrf token")
+        raise Refused(404, "YouTube import is switched off")
     try:
-        created = await run(queue_url, get_store(request), cfg, actor_from(request).user.id, body.get("url"))
+        created = queue_url(get_store(request), cfg, actor_from(request).user.id, body.url)
     except youtube.YouTubeError as failure:
-        return bad_request(str(failure))
-    get_dispatcher(request).poke()
-    return JSONResponse({"batch": created[0].batch if created else None, "jobs": [job.to_public() for job in created]}, status_code=201)
+        raise Refused(400, str(failure)) from None
+    from_thread.run_sync(get_dispatcher(request).poke)
+    return Queued(batch=created[0].batch if created else None, jobs=[job.to_public() for job in created])

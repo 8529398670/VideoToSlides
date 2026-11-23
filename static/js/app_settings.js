@@ -18,8 +18,8 @@ const AppSettings = {
     Dom.show( Dom.get( "app-settings-panel" ) , true );
     // Loaded the first time the screen is shown, and again on each return
     // unless there are unsaved edits.
-    const whenShown = function () { if ( window.location.hash === "#app-settings" ) AppSettings.open(); };
-    window.addEventListener( "hashchange" , whenShown );
+    const whenShown = function () { if ( Nav.current() === "app-settings" ) AppSettings.open(); };
+    window.addEventListener( "nav" , whenShown );
     whenShown();
     Dom.get( "app-settings-form" ).addEventListener( "submit" , this.onSave.bind( this ) );
     Dom.get( "app-settings-discard" ).addEventListener( "click" , this.discard.bind( this ) );

@@ -8,9 +8,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from typing import Any
+
 from starlette.requests import Request
 from starlette.responses import FileResponse, Response
 
+from app.apidocs import ADMIN, PUBLIC, SESSION_ONLY, route
+from app.routes.video_types import PAGE_ONLY, RAW, TAG, CombinedPath, JobPath, SlidePath, UploadPath
 from app.jobs import files
 from app.pipeline import runner
 from app.models.jobs import Job
@@ -40,14 +44,17 @@ async def _serve(request: Request, directory_of) -> Response:
     return FileResponse(path, media_type="image/jpeg", headers={"cache-control": IMAGE_CACHE})
 
 
-async def slide_image(request: Request) -> Response:
+@route("GET /api/jobs/{job_id}/slides/{n}", summary="A slide image", tag=TAG, reply_type="image/jpeg", errors=(404,), mcp_http=PAGE_ONLY)
+async def slide_image(request: Request, body: SlidePath) -> Response:
     return await _serve(request, files.slides_dir)
 
 
-async def thumb_image(request: Request) -> Response:
+@route("GET /api/jobs/{job_id}/thumbs/{n}", summary="A slide thumbnail", tag=TAG, reply_type="image/jpeg", errors=(404,), mcp_http=PAGE_ONLY)
+async def thumb_image(request: Request, body: SlidePath) -> Response:
     return await _serve(request, files.thumbs_dir)
 
 
-async def frame_image(request: Request) -> Response:
+@route("GET /api/jobs/{job_id}/frames/{n}", summary="A slide's uncropped frame", tag=TAG, reply_type="image/jpeg", errors=(404,), mcp_http=PAGE_ONLY)
+async def frame_image(request: Request, body: SlidePath) -> Response:
     """The uncropped capture, for drawing a crop on in Review."""
     return await _serve(request, lambda cfg, job_id: runner.frames_dir(files.job_dir(cfg, job_id)))

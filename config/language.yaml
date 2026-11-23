@@ -23,22 +23,94 @@ nav:
   close: "Close"
   convert: "Videos"
   google: "Google Slides"
+  skip: "Skip to content"
+  # What a screen reader calls the two sets of links.
+  top_label: "Top bar"
+  sidebar_label: "Screens"
+  # The browser tab, per screen. {screen} is the screen's heading.
+  page_title: "{screen} · {app}"
+  # Foot of the sidebar, for admins.
+  version: "Version {version}"
   account: "Account"
+  # Under the account's name in the sidebar, for a viewer: it can look at
+  # everything and change nothing, and the controls that would are hidden.
+  view_only: "View only"
   appearance: "Appearance"
-  pin: "PIN"
-  api_keys: "API keys"
+  shortcuts: "Shortcuts"
+  about: "About"
   admin_heading: "Admin"
   users: "Users"
   invite_links: "Invite links"
   all_keys: "All API keys"
   logs: "Logs"
-  app_settings: "Settings"
+  app_settings: "Video settings"
   settings: "Server"
 
 # Short confirmations shown as a toast at the bottom of the screen.
 ui:
   saved: "Saved."
   copied: "Copied."
+  copy: "Copy"
+  # The ... button on a table row. {name} is the row.
+  more_actions: "More actions for {name}"
+  # Saving something that has not changed.
+  unchanged: "Nothing to save."
+  # Where the browser refuses to copy (plain http), the text is selected instead.
+  copy_hint: "Selected. Press Ctrl+C, or Cmd+C on a Mac, to copy."
+  load_more: "Load more"
+  no_matches: "Nothing matches."
+  loading: "Loading"
+  cancel: "Cancel"
+  save: "Save"
+  # The name a screen reader gives a value that edits in place, and its tooltip.
+  # {label} says what it is, {value} what it holds now.
+  edit: "Edit {label}: {value}"
+  confirm: "Yes, go ahead"
+  qr_button: "QR code"
+  qr_label: "QR code for the link above"
+  show_password: "Show password"
+
+# The Shortcuts screen, and the list ? opens (static/js/shortcuts.js). Empty
+# heading to leave both out; the keys still work. An action's label set to ""
+# leaves it off the lists but keeps it working.
+shortcuts:
+  heading: "Keyboard shortcuts"
+  description: "Change any key to suit you. Your choices are saved to your account, so they work on every device you sign in on."
+  # {os} is one of the os_ names below.
+  detected: "Showing keys for {os}. On another computer they switch to its keys by themselves."
+  os_mac: "macOS"
+  os_windows: "Windows"
+  os_linux: "Linux"
+  table_action: "Action"
+  table_keys: "Keys"
+  table_buttons: "Change"
+  change: "Change"
+  change_named: "Change the keys for {name}"
+  turn_off: "Turn off"
+  turn_off_named: "Turn off the keys for {name}"
+  reset: "Reset"
+  reset_named: "Put back the usual keys for {name}"
+  reset_all: "Put every key back"
+  press_keys: "Press the new keys… (Esc to cancel)"
+  off: "Off"
+  or: "or"
+  # {keys} is what was pressed, {other} the action that has it, {name} the one being changed.
+  conflict: "{keys} is already {other}. Use it for {name} instead? {other} gets {name}'s old keys."
+  escape_note: "Esc always closes a dialog too, whatever you set here."
+  list_change: "Change shortcuts"
+  # The actions.
+  search: "Go to this screen's search box"
+  help: "Show the list of shortcuts"
+  undo: "Undo"
+  redo: "Redo"
+  edit_save: "Save a name you are editing"
+  edit_cancel: "Cancel editing a name"
+  close_dialog: "Close a dialog"
+
+# Coming back to a tab that was left open (static/js/fresh.js).
+fresh:
+  new_version: "A new version is available."
+  reload: "Reload"
 
 # Ctrl+Z / Ctrl+Y (static/js/undo.js). The toast reads "<undone> <label>",
 # e.g. "Undone: theme change", with a Redo button. Actions that announce
@@ -55,8 +127,22 @@ undo:
   button: "Undo"
   redo_button: "Redo"
   theme: "theme change"
+  theme_new: "new theme"
+  theme_copy: "theme duplicated"
+  theme_delete: "theme deleted"
+  theme_rename: "theme renamed"
+  theme_color: "color change"
+  theme_button: "button style change"
+  theme_reset: "colors reset"
+  theme_defaults_mine: "back to the default themes"
+  theme_defaults: "default themes change"
+  shortcuts: "shortcut change"
+  ip_name: "address name deleted"
   sidebar: "sidebar"
   rename: "name changed"
+  rename_key: "API key name changed"
+  rename_invite: "invite link label changed"
+  rename_session: "device name changed"
   deleted_key: "API key deleted"
   deleted_invite: "invite link deleted"
   settings: "settings change"
@@ -65,35 +151,175 @@ undo:
   slides: "slide selection"
   crop: "crop"
 
-# The Appearance card. Light is always the default; a pick is remembered in
-# this browser only. Names for the presets in static/js/theme.js.
+# The Appearance screen (static/js/themes_editor.js). Light is always the
+# default. Names for the built-in themes in static/js/theme.js, used until a
+# list is saved; a saved list keeps its own names.
 theme:
   heading: "Appearance"
-  description: "Pick how this app looks in this browser."
-  preset_light: "Light"
-  preset_dark: "Dark"
+  tab_mine: "My themes"
+  tab_defaults: "Defaults for everyone"
+  description: "Pick the theme you use, or make your own. Your themes follow you to every browser you sign in on."
+  defaults_description: "The themes everyone starts with. People who have not changed their own list see changes here at once; people who have keep theirs."
+  in_use: "In use"
+  use: "Use"
+  edit: "Edit {name}"
+  new: "New theme"
+  new_name: "New theme"
+  copy_name: "{name} copy"
+  duplicate: "Duplicate"
+  delete: "Delete"
+  back_to_defaults: "Go back to the defaults"
+  restore_built_in: "Restore the built-in themes"
+  name: "Theme name"
+  mode: "Light or dark"
+  mode_light: "Light"
+  mode_dark: "Dark"
+  base_heading: "Colors"
+  fine_heading: "Fine-tune"
+  fine_help: "Worked out from the colors above so text stays readable. Change any of them; Reset puts the readable color back."
+  reset: "Reset"
+  reset_title: "Back to the color worked out for readable text"
+  reset_all: "Reset all fine-tuning"
+  auto: "Auto"
+  hex: "hex code"
+  color_base_accent: "Main color (buttons)"
+  color_base_second: "Second color (where you are)"
+  color_base_background: "Page"
+  color_base_surface: "Cards"
+  color_text: "Text"
+  color_background: "Page, tinted"
+  color_surface: "Card, tinted"
+  color_nested: "Card inside a card"
+  color_chrome: "Sidebar"
+  color_bar: "Bar across the top"
+  color_bar_text: "Bar text"
+  color_border: "Borders"
+  color_row_odd: "Table rows"
+  color_row_even: "Table rows, every other one"
+  color_link: "Links"
+  color_nav_link: "Sidebar links"
+  color_accent_fg: "Button text"
+  color_accent_text: "Outline button"
+  color_second_text: "Headings"
+  color_second_fg: "Current sidebar item text"
+  color_info: "Info box"
+  color_info_border: "Info box border"
+  buttons_heading: "Buttons"
+  buttons_help: "How every button in this theme looks. Its colors are worked out from the ones above so their labels stay readable; change any of them, and Reset puts the readable color back."
+  button_shape: "Corners"
+  button_shape_square: "Square"
+  button_shape_soft: "Soft"
+  button_shape_rounded: "Rounded"
+  button_shape_pill: "Pill"
+  button_weight: "Weight"
+  button_weight_normal: "Normal"
+  button_weight_medium: "Medium"
+  button_weight_bold: "Bold"
+  button_depth: "Depth"
+  button_depth_flat: "Flat"
+  button_depth_raised: "Raised"
+  button_depth_glossy: "Glossy"
+  button_case: "Letters"
+  button_case_normal: "As written"
+  button_case_upper: "Capitals"
+  variant_secondary: "Secondary"
+  variant_success: "Success"
+  variant_danger: "Danger"
+  variant_warning: "Warning"
+  variant_info: "Info"
+  variant_light: "Light"
+  variant_dark: "Dark"
+  color_btn_fill: "{variant} button"
+  color_btn_fg: "{variant} button text"
+  color_btn_text: "{variant} outline button"
+  check_button_variant: "{variant} button text"
+  check_outline_variant: "{variant} outline button on a card"
+  hard_to_read: "Some text in this theme is hard to read:"
+  ratio: "contrast {ratio}:1, needs 4.5:1"
+  check_text_card: "Text on a card"
+  check_text_nested: "Text on a card inside a card"
+  check_text_info: "Text in an info box"
+  check_link: "Links"
+  check_button: "Button text"
+  check_outline_primary: "Outline button on a card"
+  check_heading: "Headings"
+  check_active_nav: "The current sidebar item"
+  check_sidebar_link: "Sidebar links"
+  check_top_bar: "Text on the bar across the top"
+  check_row_odd: "Text in a table row"
+  check_row_even: "Text in every other table row"
+  check_link_row: "Links in every other table row"
+  preview_nav: "Here"
+  preview_nav_other: "Elsewhere"
+  preview_card: "A card"
+  preview_heading: "A heading"
+  preview_text: "Some text and"
+  preview_link: "a link"
+  preview_info: "An info box"
+  # {n} counts the rows.
+  preview_row: "Table row {n}"
+  preview_button: "Button"
+  preset_default: "Default"
   preset_ocean: "Ocean"
   preset_forest: "Forest"
   preset_sepia: "Sepia"
   preset_grape: "Grape"
+  preset_cerise: "Cerise"
   preset_pink: "Pink"
   preset_wsu: "WSU"
+  preset_osu: "OSU"
   preset_midnight: "Midnight"
   preset_slate: "Slate"
-  preset_dark_pink: "Dark pink"
-  preset_wsu_dark: "WSU dark"
 
 signed_out:
   heading: "You are not signed in"
-  body: "There is no signup form here on purpose. Ask an admin for a one-time login link, or for your group's invite link."
-  invalid_link: "That login link is invalid, expired, or has already been used. Ask for a new one."
+  body: "There is no signup form here on purpose. Ask an admin for a login link, or for your group's invite link."
+  invalid_link: "That login link is invalid, expired, cancelled, or used up. Ask for a new one."
+  sign_in_expired: "That sign-in took too long and has expired. Start again."
+  session_ended: "You have been signed out. Your session ended, or it was signed out from another device."
 
 login_confirm:
   heading: "Sign in"
-  body: "This is a one-time login link. It stops working once you use it."
+  body: "This is a login link for one account. It may work only once, so open it on the device you mean to use."
   # {name} is replaced with the account currently signed in.
   switch_warning: "You are signed in as {name}. Continuing signs you out of that account and into the one this link is for."
   button: "Sign in"
+
+# How many times a login link works and for how long: the choices on the
+# create-user form and the New link and Sign in on another device dialogs,
+# and how a link is described afterwards. {count}, {used}, {max} are numbers,
+# {date} a date, {name} an account's display name.
+login_links:
+  uses_label: "Works"
+  uses_once: "Once"
+  uses_times: "{count} times"
+  uses_unlimited: "Any number of times"
+  expires_label: "Expires"
+  expires_default: "Default"
+  expires_help: "Default is the auth setting: short for a link that works once, longer for one that works more than once."
+  expires_30m: "In 30 minutes"
+  expires_1h: "In 1 hour"
+  expires_1d: "In 1 day"
+  expires_7d: "In 7 days"
+  expires_30d: "In 30 days"
+  expires_90d: "In 90 days"
+  expires_never: "Never"
+  make_button: "Make link"
+  works_once: "Works once"
+  works_times: "Works up to {count} times"
+  works_unlimited: "Works any number of times"
+  until: "until {date}"
+  never_expires: "never expires"
+  # On a user's row and the Account screen: the link they could still use.
+  live: "Link: {used} of {max} used, {expires}"
+  live_unlimited: "Link: used {used} times, {expires}"
+  cancel_button: "Cancel link"
+  cancel_confirm: "Stop {name}'s login link working? Devices already signed in stay signed in."
+  cancelled_toast: "{name}'s login link has stopped working."
+  my_live: "Your login link: {used} of {max} used, {expires}."
+  my_live_unlimited: "Your login link: used {used} times, {expires}."
+  my_cancel_confirm: "Stop your login link working? Devices already signed in stay signed in."
+  my_cancelled_toast: "Your login link has stopped working."
 
 # What an invite link opens (/join/...). Nothing is created until a button
 # is pressed. {label} is the link's label, {name} the name typed or picked.
@@ -118,40 +344,98 @@ join:
   invalid_heading: "This link is not working"
   invalid: "This invite link is invalid, expired, or has been switched off. Ask whoever shared it for a new one."
 
+# The Account screen: a card per thing about you. Password, PIN, two-factor,
+# API keys and "where you're signed in" are cards here too, under their own
+# sections below.
 account:
   heading: "Account"
+  profile_heading: "Your name"
+  logout_description: "Sign out of this browser. Other devices stay signed in."
   display_name_label: "Display name"
   display_name_placeholder: "Your name"
   save_button: "Save"
   logout_button: "Log out"
   device_heading: "Sign in on another device"
-  device_description: "Make a one-time login link for your own account and open it on your phone or another computer. Making a new one cancels any earlier link you have not used yet; devices already signed in stay signed in."
+  device_description: "Make a login link for your own account and open it on your phone or another computer. It can work once, or several times until it expires. Making a new one cancels the link you had; devices already signed in stay signed in."
   device_button: "Make a login link"
-  device_link_notice: "Open this on the other device. It works once."
+  device_link_notice: "Open this on the other device. {summary}."
   copy_button: "Copy"
 
+# Where this account is signed in, on the Account screen (static/js/sessions.js).
+sessions:
+  empty: "No other devices."
+  user_empty: "Not signed in anywhere."
+  user_heading: "Where {name} is signed in"
+  heading: "Where you're signed in"
+  description: "Every device with this account open. If you don't recognise one, sign it out and change how you sign in."
+  table_device: "Device"
+  table_ip: "Address"
+  table_seen: "Last active"
+  table_signed_in: "Signed in"
+  table_actions: "Actions"
+  this_device: "This device"
+  # {browser} and {system} are worked out from what the device said it was.
+  device_name: "{browser} on {system}"
+  unknown_device: "Unknown device"
+  unknown: "Unknown"
+  revoke_button: "Sign out"
+  # Empty this string to stop asking for confirmation.
+  revoke_confirm: "Sign this device out? It will need a new way in."
+  revoke_others_button: "Sign out all other devices"
+  # Empty this string to stop asking for confirmation.
+  revoke_others_confirm: "Sign out every device but this one? They will need a new way in."
+
 admin:
+  empty: "No one to show."
+  search_label: "Search by name"
+  sessions_button: "Sessions"
   heading: "Admin"
-  description: "Create an account by minting a login link. Send the link to the person; it works once."
+  description: "Create an account by minting a login link and send it to the person. It works once unless you choose otherwise."
+  create_heading: "Add someone"
+  list_heading: "People"
   new_name_label: "Name"
   new_name_placeholder: "Their name"
   new_role_label: "Role"
   role_user: "user"
+  role_viewer: "viewer (can only look)"
   role_admin: "admin"
   create_button: "Create login link"
-  link_notice: "Send this one-time link. It is shown once and cannot be recovered, and any earlier unused link for this person has stopped working."
+  link_notice: "{summary}. Send it now: it is shown once and cannot be recovered, and any earlier link for this person has stopped working."
   copy_button: "Copy"
   table_name: "Name"
   table_role: "Role"
   table_status: "Status"
+  table_created: "Created"
   table_actions: "Actions"
   status_active: "active"
   status_disabled: "disabled"
+  status_expired: "expired"
+  # Under the status of an account that has an expiry. {when} is the date.
+  expires_line: "expires {when}"
+  # The role picker on each row, and what it asks before changing it.
+  role_select_label: "Role of {name}"
+  role_confirm: "Make {name} {role}? It applies at once. Becoming an admin signs them out everywhere."
+  service_badge: "Service"
   reissue_button: "New link"
+  # The New link dialog: its heading, and the line under the choices.
+  reissue_heading: "New login link for {name}"
+  reissue_confirm: "A link {name} could still use stops working."
+  # Above the link, so it is clear whose it is.
+  link_for: "Login link for {name}"
   revoke_button: "Revoke access"
   # {name} is replaced with the account's display name.
-  revoke_confirm: "End every session, unused login link and API key that {name} has? The account stays enabled; send them a new link to let them back in."
+  revoke_confirm: "End every session, login link and API key that {name} has? The account stays enabled; send them a new link to let them back in."
+  make_admin_confirm: "Make {name} an admin? They can then manage accounts. This signs them out everywhere and stops their login link, so send them a new link. They can no longer sign in through an invite link."
+  make_user_confirm: "Take admin rights from {name}? It applies at once. Their admin API keys drop to user level, and invite links they made stop working until they are an admin again."
+  role_changed_toast: "{name} is now: {role}"
   disable_button: "Disable"
+  # {name} is replaced with the account's display name. Empty this string to
+  # stop asking for confirmation before disabling.
+  disable_confirm: "Disable {name}? They are signed out everywhere, their login link stops working, and their API keys stop until the account is enabled again."
+  # Shown once it is done. {name} as above. Empty either to switch it off.
+  disabled_toast: "{name} disabled"
+  revoked_toast: "{name} is signed out everywhere, and their links and keys have stopped working."
+  enabled_toast: "{name} enabled. They may need a new link to sign in."
   enable_button: "Enable"
   delete_button: "Delete"
   # Empty this string to stop asking for confirmation before deleting.
@@ -160,13 +444,26 @@ admin:
   owner_label: "owner"
 
 api_keys:
+  empty: "No API keys yet."
+  all_empty: "No one has an API key yet."
+  search_label: "Search by name"
+  all_search_label: "Search by name or owner"
+  live_only_label: "Hide revoked and expired keys"
   heading: "API keys"
   description: "For scripts, cron jobs, and other services. A key does exactly what your account can do -- send it as an Authorization: Bearer header. It is shown once."
   name_label: "What is it for"
   name_placeholder: "Bot-1"
   role_label: "Permission"
   role_user: "user"
+  role_viewer: "viewer (can only look)"
   role_admin: "admin (can manage accounts)"
+  # Under the description, with a link to the API reference: api.json in
+  # app.repo, or this server's own copy.
+  spec_text: "What a key can call:"
+  spec_link: "API reference (api.json)"
+  # Beside it: the same reference as tables, config/api.md, on the repository's
+  # site when app.repo is set, else on this server's /docs/api page.
+  doc_link: "readable version (api.md)"
   days_label: "Expires in (days)"
   days_placeholder: "leave blank for the default, 0 for never"
   create_button: "Create key"
@@ -182,12 +479,89 @@ api_keys:
   status_revoked: "revoked"
   status_expired: "expired"
   never: "never"
+  # Empty expiry_button to take the button away.
+  expiry_button: "Expiry"
+  # {name} is the key's name.
+  expiry_heading: "Change when {name} expires"
+  expiry_help: "Counted from today. 0 means it never expires."
+  expiry_changed: "Expiry changed."
+  # Letting a key make a login link for your account (an agent signing you in
+  # on a browser). Off by default; the button shows the state it is in.
+  # Empty both button strings to take the switch away.
+  sign_in_off_button: "Sign-in links: off"
+  sign_in_on_button: "Sign-in links: on"
+  # Beside the status while it is on.
+  status_sign_in: "can sign in"
+  # Asked before turning it on. Empty it to stop asking.
+  sign_in_confirm: "Let this key make sign-in links for your account? Whoever holds the key could then open a browser signed in as you, with everything you can do there. Each link works once, for 15 minutes. You can turn this off again at any time."
+  sign_in_turned_on: "This key can now make sign-in links."
+  sign_in_turned_off: "This key can no longer make sign-in links. Any unused link it made has stopped working."
+  # The owner's switch for letting one of the owner's admin keys mint keys
+  # for other accounts, as an outside admin tool needs.
+  mint_off_button: "Key minting: off"
+  mint_on_button: "Key minting: on"
+  status_mint: "mints keys"
+  minted_by: "minted by key {key}"
+  mint_confirm: "Let this key mint and revoke API keys for every other account? Whoever holds it can then act as anyone but you, through the keys it makes. Every key it mints is revoked when you revoke this one."
+  mint_turned_on: "This key can now mint keys."
+  mint_turned_off: "This key can no longer mint keys. The keys it already minted keep working until you revoke this one."
   revoke_button: "Revoke"
   # Empty this string to stop asking for confirmation before revoking.
   revoke_confirm: "Revoke this key? Anything using it stops working immediately."
   delete_button: "Delete"
-  # Empty this string to stop asking for confirmation before deleting.
+  # Under a key an admin made for someone else. {name} is that admin.
+  created_by: "Created by {name}"
+  # Followed by when, as in "Created 3 days ago".
+  created: "Created"
 
+# The readable API and MCP references (static/docs.html, static/js/docs.js):
+# /docs/api and /docs/mcp, linked from the API keys and MCP cards when
+# app.repo is not set.
+docs:
+  api_title: "API reference"
+  mcp_title: "MCP tools"
+  back: "Back to Account"
+  loading: "Loading..."
+  failed: "The reference could not be loaded. Sign in, then try again."
+
+# The MCP card on Account (static/js/mcp.js): an API key set up for an agent.
+mcp:
+  heading: "MCP: Claude and other agents"
+  description: "Connect Claude Code, Claude Desktop or any other MCP client to this app. It signs in with an API key, so the agent can do what your account can and no more."
+  # Under the description, with a link to the MCP reference: config/mcp.json
+  # in app.repo, or this server's own copy.
+  spec_text: "What an agent can call:"
+  spec_link: "MCP reference (mcp.json)"
+  # Beside it: the same reference as tables, config/mcp.md, on the repository's
+  # site when app.repo is set, else on this server's /docs/mcp page.
+  doc_link: "readable version (mcp.md)"
+  endpoint_label: "Endpoint"
+  client_label: "Set up for"
+  # Also the name a new key is given, until someone types another.
+  client_claude_code: "Claude Code"
+  client_claude_desktop: "Claude Desktop"
+  client_json: "Other"
+  hint_claude_code: "Run this in a terminal. Add --scope user to have it in every project."
+  hint_claude_desktop: "Add this to claude_desktop_config.json (Settings, Developer, Edit Config), then restart Claude Desktop. It needs Node.js, for npx."
+  hint_json: "The usual shape for any other client (Cursor, VS Code, ...): an HTTP server with one Authorization header. Claude Code also reads it from .mcp.json in a project."
+  name_label: "Key name"
+  create_button: "Create key"
+  # Stands in for the key in the setup until one is made here.
+  placeholder_key: "YOUR_API_KEY"
+  # {name} is the key's name.
+  key_notice: "Your new key is in the setup below. Copy it now: the key is shown once. It is in your API keys as {name}, to revoke there."
+  forget_label: "Forget the key"
+  copy_button: "Copy"
+
+# The About screen (static/js/about.js), in the menu while app.show_about is on.
+about:
+  heading: "About"
+  version: "Version"
+  source: "Source"
+  api_reference: "API reference"
+  api_link: "api.json"
+  mcp_reference: "MCP reference"
+  mcp_link: "mcp.json"
 # Only offered to non-admin accounts: an admin can never be signed in to
 # through an invite link, so a PIN would protect nothing.
 pin:
@@ -199,14 +573,25 @@ pin:
   placeholder: "4 to 8 digits"
   save_button: "Set PIN"
   clear_button: "Remove PIN"
+  # Empty this string to stop asking for confirmation.
+  clear_confirm: "Remove your PIN? Anyone holding the invite link could then pick your name and sign in as you."
+  cleared: "PIN removed."
 
 invite_links:
+  empty: "No invite links yet."
+  search_label: "Search by label or maker"
+  made_by: "Made by {name}"
   heading: "Invite links"
   description: "One link for a group: post it in a group chat and each person who opens it joins as a new user, until the places run out. People who joined through it can sign back in on a new device with the same link."
+  create_heading: "New invite link"
+  list_heading: "Made so far"
   label_label: "What is it for"
   label_placeholder: "Group-1"
   uses_label: "Places"
   days_label: "Works for (days)"
+  role_label: "Joins as"
+  role_user: "user"
+  role_viewer: "viewer (can only look)"
   create_button: "Create invite link"
   link_notice: "Share this link with the group. It is shown once and cannot be recovered. Anyone holding it can join, so switch it off below if it goes somewhere it should not."
   copy_button: "Copy"
@@ -223,16 +608,41 @@ invite_links:
   status_revoked: "switched off"
   # The admin who made it was disabled, deleted, or is no longer an admin.
   status_orphaned: "maker no longer an admin"
+  edit_button: "Edit"
+  # {label} is the link's label.
+  edit_heading: "Edit {label}"
+  edit_days_help: "Counted from today. Leave blank to keep the current expiry."
+  edited: "Invite link changed."
+  switch_on_button: "Switch on"
+  # Empty this string to stop asking for confirmation.
+  switch_on_confirm: "Switch this link back on? The same link works again for anyone who has it, until it expires or its places run out."
+  switched_on: "Invite link switched back on."
   revoke_button: "Switch off"
   # Empty this string to stop asking for confirmation.
   revoke_confirm: "Switch off this link? Nobody can join or sign back in through it any more. Accounts it made keep working."
   delete_button: "Delete"
-  # Empty this string to stop asking for confirmation.
 
+portal:
+  heading: "ProjectPortal"
+  description: "Connect ProjectPortal through an account of its own, never yours. Its key may make keys for the accounts it runs, and never signs anyone in. Only you can change that account or cut it off."
+  name_label: "Account name"
+  days_label: "Key lifetime (days)"
+  connect_button: "Connect"
+  paste_hint: "Paste it into ProjectPortal: Catalog → this app → Admin key"
+  status_heading: "Its keys"
+  none: "Not connected."
+  expires: "Expires {date}"
+  never_expires: "Never expires"
+  disconnect_button: "Disconnect"
+  disconnect_confirm: "Disconnect ProjectPortal? Its keys stop working now, and so does every key and login link they made."
 admin_keys:
   heading: "All API keys"
   description: "Every key in this app and who owns it. Revoke or delete one to cut off whatever is using it, right away."
   table_owner: "Owner"
+  create_heading: "Create a key for someone"
+  create_description: "The key acts as that person, at no more than their permission, and they can see that you made it."
+  list_heading: "Every key"
+  user_label: "Account"
 
 # The Logs screen (owner only; static/js/logs.js). Placeholders in {braces}
 # are filled in by the page. Days are UTC dates; times are the viewer's own.
@@ -251,6 +661,7 @@ logs:
   kind_error: "Error"
   kind_system: "System"
   live_button: "Live"
+  live_lost: "Live updates stopped. Press Live to try again."
   prune_button: "Prune now"
   # Empty this string to stop asking for confirmation.
   prune_confirm: "Apply the retention rules from config.yaml now? Old days are compressed or deleted."
@@ -261,8 +672,15 @@ logs:
   encrypted: "Encrypted on disk."
   not_encrypted: "Not encrypted on disk."
   dropped: "{count} entries dropped under load since start."
-  empty: "Nothing has been logged yet."
   no_matches: "Nothing matches."
+  # The calendar that picks which day shows. {date} is a day, {count} a number.
+  calendar_label: "Pick a day"
+  prev_month: "Previous month"
+  next_month: "Next month"
+  today_button: "Today"
+  day_button: "{date}: {count} entries"
+  day_matches: "{date}: {count} matches"
+  day_empty: "Nothing logged on this day."
   entries: "entries: {count}"
   matches: "matches: {count}"
   errors: "errors: {count}"
@@ -271,6 +689,21 @@ logs:
   delete_button: "Delete day"
   # {date} is the day. Empty this string to stop asking for confirmation.
   delete_confirm: "Delete every entry from {date}? This cannot be undone."
+  deleted: "Deleted {date}."
+  # Names for addresses. {count} is how many, {ip} the address, {name} the name.
+  ip_names_heading: "Names for addresses ({count})"
+  ip_names_empty: "No names yet. Click an address in the log to name it."
+  ip_names_add: "Add a name"
+  ip_name_title: "Name an address"
+  ip_name_button: "Name {ip}"
+  ip_name_label: "Name"
+  ip_target_label: "Address or range"
+  ip_target_help: "One address, or a range such as 10.0.0.0/24. The most specific name wins."
+  ip_name_delete: "Delete"
+  ip_named: "Named {name}."
+  table_ip_name: "Name"
+  table_ip_target: "Address"
+  table_ip_actions: "Actions"
   load_more: "Load more"
   table_time: "Time"
   table_kind: "Kind"
@@ -279,6 +712,7 @@ logs:
   table_ip: "IP"
   anonymous: "signed out"
   via_key: "(API key)"
+  via_named_key: "· key {name}"
 
 # The Settings screen (owner only; static/js/settings.js): config.yaml, one
 # field per setting. Placeholders in {braces} are filled in by the page. The
@@ -300,11 +734,22 @@ settings:
   # {running} is the value the server started with.
   pending_restart: "Saved. The server keeps running with {running} until it restarts."
   default: "Default: {value}"
+  # Fills the default in; Save writes it. Empty it to leave the button out.
+  reset_button: "Use default"
+  # {name} is the setting, for screen readers.
+  reset_label: "Use the default for {name}"
+  filter_label: "Filter settings"
+  # {count} of {total} settings are showing.
+  filter_count: "{count} of {total}"
+  jump_label: "Jump to a section"
   empty: "(empty)"
   list_help: "One per line."
   locked: "Fixed inside the container. Change it in config/config.yaml on the host."
+  file_only: "A path, so it can only be changed in config/config.yaml."
   save_button: "Save changes"
   reload_button: "Reload from file"
+  # Empty this string to stop asking for confirmation.
+  reload_confirm: "Reload and lose the changes you have not saved?"
   unsaved: "{count} unsaved"
   saved: "Saved."
   saved_restart: "Saved. Some changes take effect when the server restarts."
@@ -314,8 +759,35 @@ settings:
   read_only: "The server cannot write config.yaml, so it can only be changed by editing the file by hand."
   stale: "config.yaml was replaced on the host since this container started. Restart the container to see and change the new version."
 
+# The page a browser gets when a page load fails (404, 429, 500 and so on).
+# The server renders this, so it works when the app itself cannot load. "other"
+# is any status without its own pair. {reference} is what finds a 5xx in the
+# Logs screen's search.
+error_page:
+  home: "Back to the app"
+  not_found_title: "Page not found"
+  not_found_message: "This page does not exist, or the link is out of date."
+  method_not_allowed_title: "That is not possible here"
+  method_not_allowed_message: "This address does not work that way."
+  rate_limited_title: "Too many requests"
+  rate_limited_message: "Please wait a minute, then try again."
+  server_error_title: "Something went wrong"
+  server_error_message: "This is a problem on the server, not with anything you did. Please try again."
+  maintenance_title: "Down for maintenance"
+  maintenance_message: "This app is being worked on and will be back shortly. Please try again in a few minutes."
+  other_title: "That did not work"
+  other_message: "The server could not answer this request."
+  reference: "Reference: {reference}"
+
+# The banner across the top of the app while server.maintenance is on.
+maintenance:
+  read_only_banner: "Maintenance mode: this app is read-only for now. Changes are refused."
+  full_banner: "Maintenance mode: only you can reach this app right now. Turn it off in Settings."
+
 errors:
   generic: "Something went wrong. Please try again."
+  # {reference} finds this failure in the Logs screen's search.
+  reference: "Something went wrong on the server. Reference: {reference}"
   network: "Could not reach the server."
   # Error codes the invite link and PIN routes answer with, by name.
   invite_link_invalid: "This invite link is invalid, expired, or has been switched off."
@@ -325,12 +797,16 @@ errors:
   pin_wrong: "That PIN is not right."
   pin_locked: "Too many wrong PINs. Try again in 15 minutes."
   bad_pin: "A PIN is 4 to 8 digits."
+  # The Logs screen's names for addresses.
+  bad_ip_target: "That is not an address or a range. Try 10.0.0.5 or 10.0.0.0/24."
+  bad_ip_name: "A name is 1 to 80 characters."
   logs_today: "Today's log is still being written, so it cannot be deleted."
   # The Settings screen's save, by code.
   settings_changed: "config.yaml was changed while you were editing. Reload from file to see it."
   settings_stale: "config.yaml was replaced on the host. Restart the container first."
   settings_read_only: "The server cannot write config.yaml."
   settings_locked: "That setting cannot be changed from inside the container."
+  settings_file_only: "That setting names a path, so it can only be changed in config.yaml."
   invalid_settings: "That value is not allowed."
   unknown_setting: "There is no such setting."
   settings_hand_edit: "config.yaml is written in a way this screen cannot change. Edit the file by hand."

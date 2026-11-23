@@ -6,11 +6,11 @@ middleware.server_error) but is what the owner needs.
 
 It sits inside RateLimit, so a flood of refused requests costs a 429 and
 nothing else. Skipped: the log's own endpoints (reading the log would fill
-it; page events arrive as kind "ui" entries of their own), /api/health (a
-container healthcheck every few seconds is noise), and, unless
-logs.static_assets is on, the page's scripts, styles and images -- slide images
-and the job list's polling included: an open tab makes tens of thousands of
-those a day, and each is a read of something the log already has the
+it; page events arrive as kind "ui" entries of their own), /api/health and
+/api/ready (a probe every few seconds is noise), /metrics (so is a scrape), and,
+unless logs.static_assets is on, the page's scripts, styles and images -- slide
+images and the job list's polling included: an open tab makes tens of thousands
+of those a day, and each is a read of something the log already has the
 sign-in and the actions for.
 
 The settings are read on every request, not once at startup:
@@ -19,7 +19,6 @@ server runs (see config_live.Holder).
 """
 from __future__ import annotations
 
-import posixpath
 import re
 import time
 from urllib.parse import urlsplit
@@ -30,7 +29,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app.core import logs
 from app.core.config import Config
 from app.core.config_live import Holder
-from app.core.middleware import client_ip, trusted_for
+from app.core.middleware import client_ip, normalise_path, static_asset, trusted_for
 from app.core.security import log_actor
 
 
@@ -68,16 +67,26 @@ class RequestLog:
         try:
             await self.app(scope, receive, send_and_measure)
         except Exception as error:
-            # Logged on its way to server_error, which answers the client.
-            self._record(scope, cfg, started, 500, 0, repr(error))
+            # Logged on its way to server_error, which answers the client. A
+            # response already under way keeps its status: the body limit ends
+            # a 413 by raising through here, and that is not a crash.
+            self._record(scope, cfg, started, status, bytes_out, repr(error) if status >= 500 else "")
             raise
-        self._record(scope, cfg, started, status, bytes_out, "")
+        # A handler that answered 500 itself left its reason here (see
+        # middleware.internal_error).
+        self._record(scope, cfg, started, status, bytes_out, (scope.get("state") or {}).get("error_cause", ""))
 
     def _skip(self, scope: Scope, cfg: Config) -> bool:
-        path = scope.get("path", "")
-        if path in ("/api/logs/events", "/api/health") or path.startswith("/api/owner/logs"):
+        # Matched as budget_for matches, lowercased and without a trailing
+        # slash, so the two templates skip the same requests.
+        path = normalise_path(scope.get("path", ""))
+        if path in ("/api/logs/events", "/api/health", "/api/ready", "/metrics") or path.startswith("/api/owner/logs"):
             return True
-        return not cfg.logs.static_assets and _static_asset(scope.get("method", ""), path)
+        if cfg.logs.static_assets:
+            return False
+        method = scope.get("method", "")
+        # Slide images and the job list's polling count as page assets.
+        return (method in ("GET", "HEAD") and _POLLED.fullmatch(path) is not None) or static_asset(method, path)
 
     def _record(self, scope: Scope, cfg: Config, started: float, status: int, bytes_out: int, message: str) -> None:
         headers = Headers(scope=scope)
@@ -85,6 +94,7 @@ class RequestLog:
         record = logs.entry(
             logs.KIND_REQUEST,
             logs.LEVEL_INFO,
+            request_id=state.get("request_id"),
             actor=log_actor(state.get("actor")),
             ip=client_ip(scope, cfg, trusted_for(cfg)),
             ua=logs.truncate(headers.get("user-agent", ""), 300),
@@ -108,19 +118,6 @@ class RequestLog:
             request = record["request"]
             name = record["actor"].get("name") or "-"
             print(f"[req] {request['method']} {request['path']} {status} {request['ms']:.1f}ms {record.get('ip', '')} {name}", flush=True)
-
-
-def _static_asset(method: str, path: str) -> bool:
-    """A file the page loads (/js/app.js, /vendor/...), as opposed to the page
-    itself, an API call, or a login or invite link -- whose credential can
-    contain a dot, which is why those are ruled out first."""
-    if method not in ("GET", "HEAD"):
-        return False
-    if _POLLED.fullmatch(path):
-        return True
-    if path.startswith(("/api/", "/login/", "/join/", "/mcp")):
-        return False
-    return posixpath.splitext(path)[1] != ""
 
 
 def _redact_referer(value: str) -> str:

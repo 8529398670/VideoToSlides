@@ -93,25 +93,36 @@ our_server_pid() {
 }
 
 # Stop the server this checkout started, if it is running: TERM, then KILL if
-# it is still there 15 seconds later. Clears the pid file either way.
+# it is still there 20 seconds later. Clears the pid file either way.
 stop_our_server() {
   local pid
   pid="$( our_server_pid )"
   if [ -n "$pid" ]; then
     echo "Stopping the server this checkout started (pid ${pid}, running since $( ps -p "$pid" -o lstart= 2>/dev/null | sed 's/  */ /g' ))..."
     kill -TERM "$pid" 2>/dev/null || true
-    # uvicorn shuts down gracefully within 10 seconds (app/main.py). Past
-    # that, something is stuck, and waiting longer will not unstick it.
-    for _ in $( seq 1 60 ); do
+    # uvicorn gives requests 10 seconds to finish (app/main.py), and then a
+    # background job gets 5 more (app/core/jobs.py). Past that, something is
+    # stuck, and waiting longer will not unstick it.
+    for _ in $( seq 1 80 ); do
       kill -0 "$pid" 2>/dev/null || break
       sleep 0.25
     done
     if kill -0 "$pid" 2>/dev/null; then
-      echo "It did not exit in 15 seconds; killing it."
+      echo "It did not exit in 20 seconds; killing it."
       kill -KILL "$pid" 2>/dev/null || true
     fi
   fi
   rm -f "$PID_FILE"
+}
+
+# .run/ holds the server's log, and a first run's log holds the owner's
+# one-time login link -- so only this account may read any of it, whatever the
+# umask: 0700 for the folder, 0600 for the log. chmod as well as umask, so a
+# .run/ from before this rule is closed too.
+private_run_dir() {
+  ( umask 077 && mkdir -p "$RUN_DIR" && : >> "$LOG_FILE" )
+  chmod 700 "$RUN_DIR"
+  chmod 600 "$LOG_FILE"
 }
 
 # Start scripts/run.sh detached, its output in .run/server.log, and wait until
@@ -120,7 +131,7 @@ stop_our_server() {
 LOG_FILE="${RUN_DIR}/server.log"
 start_in_background() {
   local launched
-  mkdir -p "$RUN_DIR"
+  private_run_dir
   # nohup so closing this terminal does not take the server with it. run.sh
   # execs the server, so the pid it writes is the server's.
   nohup scripts/run.sh > "$LOG_FILE" 2>&1 < /dev/null &

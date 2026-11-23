@@ -18,9 +18,13 @@ account that started the flow.
 """
 from __future__ import annotations
 
+from typing import Any
+
 from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
 
+from app.apidocs import ADMIN, PUBLIC, SESSION_ONLY, route
+from app.routes.video_types import PAGE_ONLY, RAW, TAG, CombinedPath, JobPath, SlidePath, UploadPath
 from app.core import encryption
 from app.core.logs import KIND_AUTH, LEVEL_INFO
 from app.core.security import actor_from, check_csrf
@@ -33,7 +37,8 @@ CODE_MAX = 2048
 STATE_MAX = 256
 
 
-async def status(request: Request) -> Response:
+@route("GET /api/google", summary="Google Slides link status", tag=TAG, mcp_http=PAGE_ONLY)
+async def status(request: Request) -> dict[str, Any]:
     cfg = get_config(request)
     payload = {"enabled": cfg.google_enabled, "connected": False, "email": None}
     if cfg.google_enabled:
@@ -43,7 +48,8 @@ async def status(request: Request) -> Response:
     return JSONResponse(payload)
 
 
-async def connect(request: Request) -> Response:
+@route("POST /api/google/connect", summary="Link a Google account", tag=TAG, access=SESSION_ONLY, raw_body=RAW, errors=(404,))
+async def connect(request: Request) -> dict[str, Any]:
     cfg = get_config(request)
     if not cfg.google_enabled:
         return not_found("Google Slides export is not configured on this server")
@@ -59,9 +65,10 @@ async def connect(request: Request) -> Response:
 
 def _back(outcome: str) -> Response:
     # 303 to a fixed local path: nothing from the query string is reflected.
-    return RedirectResponse(f"/?google={outcome}", status_code=303, headers={"referrer-policy": "no-referrer"})
+    return RedirectResponse(f"/videos?google={outcome}", status_code=303, headers={"referrer-policy": "no-referrer"})
 
 
+@route("GET /api/google/callback", summary="Google's return address", tag=TAG, access=PUBLIC, reply_type="text/html")
 async def callback(request: Request) -> Response:
     cfg = get_config(request)
     if not cfg.google_enabled:
@@ -89,7 +96,8 @@ async def callback(request: Request) -> Response:
     return _back("connected")
 
 
-async def disconnect(request: Request) -> Response:
+@route("POST /api/google/disconnect", summary="Unlink the Google account", tag=TAG, access=SESSION_ONLY, raw_body=RAW)
+async def disconnect(request: Request) -> dict[str, Any]:
     body = await read_json(request)
     if body is None:
         return bad_request("malformed request body")

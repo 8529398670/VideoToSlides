@@ -35,7 +35,7 @@ const Google = {
     Dom.text( box , I18n.get( "google." + outcome + "_notice" ) );
     Dom.show( box , box.textContent !== "" );
     this.returned = outcome;
-    window.history.replaceState( null , "" , window.location.pathname + window.location.hash );
+    window.history.replaceState( null , "" , window.location.pathname );
   },
 
   async refresh() {

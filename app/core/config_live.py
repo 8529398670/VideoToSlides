@@ -36,7 +36,8 @@ from typing import Any, Callable
 
 from app.core import config, config_schema
 from app.core.config import Config, ConfigError, ValidationError
-from app.core.config_schema import MODE_LIVE, MODE_RESTART, MODE_SCRIPTS
+from app.core.config_schema import MODE_LIVE, MODE_SCRIPTS
+from app.core.config_schema import MODE_RESTART
 from app.core.layout import PINNED, in_container
 
 
@@ -60,6 +61,31 @@ class ReadOnlyError(ConfigError):
 class LockedError(ConfigError):
     """A key that cannot be changed from here -- docker.* inside the
     container, and what the image pins."""
+
+
+class FileOnlyError(LockedError):
+    """A key that names a path, which only config.yaml may set (see
+    FILE_ONLY_KEYS)."""
+
+
+# The keys that name a path on disk. The Settings screen never changes them,
+# inside a container or out: a path decides what the server reads, writes or
+# serves, so letting a web session pick one turns a stolen owner session into
+# reading secret.key -- server.static_dir is served to anyone, without
+# signing in. The person with the file in front of them can still change any
+# of these by editing it. Add a key here when you add a path-typed key to
+# defaults.yaml; test_config_schema.py fails until you do.
+FILE_ONLY_KEYS = frozenset({
+    "server.app_dir",
+    "server.static_dir",
+    "server.language_file",
+    "docker.data_dir",
+})
+
+
+def file_only(key: config_schema.KeySchema) -> bool:
+    """True for a key the Settings screen never changes (FILE_ONLY_KEYS)."""
+    return key.path in FILE_ONLY_KEYS
 
 
 class ConflictError(ConfigError):
@@ -112,13 +138,23 @@ def live_config(boot: Config, boot_file: config.File, file: config.File) -> Conf
         rate_limit_max=file.server.rate_limit_max,
         rate_limit_window_seconds=file.server.rate_limit_window_seconds,
         **config.project_values(file, boot_file.server.port),
+        rate_limit_signin_max=file.server.rate_limit_signin_max,
         mcp_enabled=file.server.mcp,
+        maintenance=file.server.maintenance,
+        announcement=file.server.announcement,
+        repo=config.clean_repo(file.app.repo),
+        description=file.app.description,
+        show_about=file.app.show_about,
+        metrics_enabled=file.metrics.enabled,
         trust_proxy=file.server.trust_proxy,
         trusted_proxies=tuple(entry.strip() for entry in file.server.trusted_proxies),
         proxy_header=file.server.proxy_header,
         session_ttl_seconds=file.auth.session_ttl_seconds,
+        session_max_age_seconds=file.auth.session_max_age_seconds,
         login_token_ttl_seconds=file.auth.login_token_ttl_seconds,
+        multi_use_login_token_ttl_seconds=file.auth.multi_use_login_token_ttl_seconds,
         api_keys_enabled=file.auth.api_keys,
+        invite_links_enabled=file.auth.invite_links,
         api_key_ttl_seconds=file.auth.api_key_ttl_seconds,
         logs=replace(
             boot.logs,
@@ -129,6 +165,12 @@ def live_config(boot: Config, boot_file: config.File, file: config.File) -> Conf
             static_assets=file.logs.static_assets,
             ui_clicks=file.logs.ui_clicks,
             echo=file.logs.echo,
+        ),
+        backups=replace(
+            boot.backups,
+            enabled=file.backups.enabled,
+            interval_hours=file.backups.interval_hours,
+            keep=file.backups.keep,
         ),
         file=file,
     )
@@ -157,6 +199,8 @@ def edit_changes(raw: str, changes: dict[str, Any], label: str, from_server: boo
         for key in section.keys:
             if key.path not in changes:
                 continue
+            if from_server and file_only(key):
+                raise FileOnlyError(f"{key.path}: this setting names a path, so it can only be changed in config.yaml")
             if from_server and locked(key):
                 raise LockedError(f"{key.path}: this setting cannot be changed from inside the container")
             try:
@@ -183,10 +227,12 @@ def edit_changes(raw: str, changes: dict[str, Any], label: str, from_server: boo
 
 
 def locked(key: config_schema.KeySchema) -> bool:
-    """True for a key that cannot be changed from inside the container:
-    docker.* (a compromised container must not be able to choose what
-    docker/run.sh mounts and chowns on the host next time), and the keys the
-    image pins."""
+    """True for a key the Settings screen cannot change: a file-only key (see
+    FILE_ONLY_KEYS) anywhere, and inside the container docker.* (a
+    compromised container must not be able to choose what docker/run.sh
+    mounts and chowns on the host next time) and the keys the image pins."""
+    if file_only(key):
+        return True
     if not in_container():
         return False
     return key.mode == MODE_SCRIPTS or _pinned_key(key.path)
@@ -447,6 +493,7 @@ class Holder:
                         "pending_restart": pending,
                         "running": running[key.path],
                         "locked": locked(key),
+                        "file_only": file_only(key),
                     })
                 sections.append({"name": section.name, "help": section.help, "keys": keys})
             return {

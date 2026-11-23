@@ -10,18 +10,13 @@ from datetime import timedelta
 from pathlib import Path
 
 from app.core import db
-from app.core.db import BUCKET_API_KEYS, BUCKET_INVITE_LINKS
-from app.models import (
-    RESTORE_WINDOW,
-    RestoreExpiredError,
-    RestoreForbiddenError,
-    RestoreGoneError,
-    api_keys,
-    invite_links,
-    to_iso,
-    users,
-    utc_now,
-)
+from app.core.db import BUCKET_API_KEYS
+from app.core.db import BUCKET_INVITE_LINKS
+from app.models import users
+from app.models import RESTORE_WINDOW, RestoreExpiredError, RestoreForbiddenError, to_iso, utc_now
+from app.models import RestoreGoneError
+from app.models import api_keys
+from app.models import invite_links
 
 
 class StoreTestCase(unittest.TestCase):

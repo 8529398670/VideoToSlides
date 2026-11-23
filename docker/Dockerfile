@@ -18,6 +18,9 @@ RUN pip install --no-cache-dir --only-binary=:all: --prefix=/install -r requirem
 # --- runtime stage ---------------------------------------------------------
 FROM python:3.14-alpine AS runtime
 
+# ca-certificates is the only package added: webhooks call out over HTTPS, and
+# without it that fails with an opaque certificate error.
+#
 # The uid/gid are fixed at 10001 rather than left to Alpine's system range.
 # docker/run.sh grants this user the host's data directory, and this group
 # read-write access to config.yaml and read access to secret.key; a number in the low hundreds is likely to belong to a
@@ -28,7 +31,7 @@ FROM python:3.14-alpine AS runtime
 # ffmpeg decodes and samples the videos; deno is the JavaScript runtime
 # yt-dlp needs for YouTube's player code. Both from Alpine's own repositories,
 # so they are signed packages rather than downloaded binaries.
-RUN apk add --no-cache ffmpeg deno \
+RUN apk add --no-cache ca-certificates ffmpeg deno \
  && addgroup -S -g 10001 app \
  && adduser -S -u 10001 -G app -h /app -s /sbin/nologin app \
  && python -m pip uninstall --yes --quiet pip
@@ -41,12 +44,15 @@ COPY static ./static
 # The language file and the defaults the app reads; never config.yaml or
 # secret.key, which .dockerignore keeps out of the build context entirely.
 COPY config/language.yaml config/defaults.yaml config/example_header.yaml ./config/
+COPY config/api.json ./config/
 
 # Version metadata, passed by docker/lib.sh so that
 # `docker exec <name> python -m app version` says which build is running.
 ARG VERSION=dev
 ARG COMMIT=unknown
 ARG BUILD_DATE=unknown
+ARG SKILL=
+ARG SKILL_COMMIT=
 
 # Three things, all only ever done here:
 #
@@ -55,14 +61,15 @@ ARG BUILD_DATE=unknown
 #                      on 0.0.0.0. This is what
 #                      replaces ENV, and why `docker exec <name> python -m app
 #                      manage ...` needs nothing extra (app/core/layout.py).
-#   build_info.py      VERSION/COMMIT/BUILD_DATE for the version command. The
-#                      values arrive as arguments, so no quoting can break the
-#                      generated file.
+#   build_info.py      VERSION/COMMIT/BUILD_DATE for the version command, and
+#                      SKILL/SKILL_COMMIT for /api/me (the image has no
+#                      .skill-origin.yaml). The values arrive as arguments, so
+#                      no quoting can break the generated file.
 #   compileall         bytecode written now, because --read-only means the
 #                      process can never write .pyc files later.
 RUN cp app/core/layout_container.py app/core/layout_pinned.py \
- && python -c 'import sys; open("app/build_info.py", "w").write("VERSION = %r\nCOMMIT = %r\nBUILD_DATE = %r\n" % tuple(sys.argv[1:4]))' \
-      "$VERSION" "$COMMIT" "$BUILD_DATE" \
+ && python -c 'import sys; open("app/build_info.py", "w").write("VERSION = %r\nCOMMIT = %r\nBUILD_DATE = %r\nSKILL = %r\nSKILL_COMMIT = %r\n" % tuple(sys.argv[1:6]))' \
+      "$VERSION" "$COMMIT" "$BUILD_DATE" "$SKILL" "$SKILL_COMMIT" \
  && python -m compileall -q app
 
 # There is no ENV here, and no config.yaml or secret.key in the image

@@ -13,14 +13,19 @@ const Api = {
         // The session cookie is the only credential; without this an
         // authenticated request silently arrives as an anonymous one.
         credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: settings.body ? JSON.stringify( settings.body ) : undefined,
+        headers: settings.headers || { "Content-Type": "application/json" },
+        body: settings.raw || ( settings.body ? JSON.stringify( settings.body ) : undefined ),
       } );
     } catch ( networkError ) {
-      // Never reached the server, so only the browser can log it.
+      // Never reached the server, so only the browser can log it. Its own
+      // words for this ("Failed to fetch") mean nothing to anyone reading them.
       Track.failed( path , 0 );
-      throw networkError;
+      throw new Error( I18n.get( "errors.network" ) || networkError.message );
     }
+
+    // Which build answered: a page left open across a deploy hears about it
+    // here (fresh.js). Not every page loads fresh.js.
+    if ( typeof Fresh !== "undefined" ) Fresh.heard( response.headers.get( "X-App-Version" ) );
 
     let payload = {};
     try {
@@ -31,7 +36,10 @@ const Api = {
 
     if ( !response.ok ) {
       if ( response.status >= 500 ) Track.failed( path , response.status );
-      const error = new Error( payload.error || response.statusText );
+      // 401 only ever means "no session": a wrong password is a 400 and a
+      // wrong code a 403. Api.me() reports it instead, for the page to decide.
+      if ( response.status === 401 && path !== "/api/me" && App.currentUser ) this.sessionEnded();
+      const error = new Error( this.failureText( payload , response ) );
       error.status = response.status;
       // The whole body, for callers that need more than the code (the
       // Settings screen's problems list, a 409's current version).
@@ -39,6 +47,22 @@ const Api = {
       throw error;
     }
     return payload;
+  },
+
+  // The session is gone (it expired, or was signed out from another device), so
+  // nothing on this page can work. Say so, rather than leaving every button to
+  // fail one at a time.
+  sessionEnded() {
+    window.location.replace( "/signed-out/ended" );
+  },
+
+  // A failure on the server's side comes with a reference, which is the one
+  // thing that lets whoever reads it out be matched to a line in the log.
+  failureText( payload , response ) {
+    const text = payload.error || response.statusText;
+    if ( !payload.request_id ) return text;
+    const worded = I18n.get( "errors.reference" );
+    return worded ? worded.replace( "{reference}" , payload.request_id ) : text;
   },
 
   // Any state-changing call carries the per-session CSRF token in the body.
@@ -86,19 +110,46 @@ const Api = {
     return this.post( "/api/account/rename" , body );
   },
   setPin( pin )                { return this.post( "/api/account/pin" , { pin: pin } ); },
-  createMyLoginLink()          { return this.post( "/api/account/login-link" ); },
+  // The whole set of changed keys; {} puts them all back. See shortcuts.js.
+  setShortcuts( shortcuts )    { return this.post( "/api/account/shortcuts" , { shortcuts: shortcuts } ); },
+  // Your whole list of themes (null: back to the defaults), the built-in
+  // themes it has seen and the one you use; or only the one you use. See theme.js.
+  setThemes( themes , id , builtins ) { return this.post( "/api/account/themes" , { themes: themes , theme_id: id , builtins: builtins || 0 } ); },
+  setTheme( id )               { return this.post( "/api/account/theme" , { theme_id: id } ); },
+  // The themes everyone without their own list sees; null is the built-in ones.
+  themeDefaults()              { return this.request( "/api/admin/theme-defaults" ); },
+  setThemeDefaults( themes , builtins ) { return this.post( "/api/admin/theme-defaults" , { themes: themes , builtins: builtins || 0 } ); },
+  // options is LoginLinks.body: how often and how long the link works.
+  createMyLoginLink( options ) { return this.post( "/api/account/login-link" , options ); },
+  cancelMyLoginLink()          { return this.post( "/api/account/login-link/cancel" ); },
   logout()                     { return this.post( "/api/logout" ); },
-  listTeam()                   { return this.request( "/api/team" ); },
-  listUsers()                  { return this.request( "/api/admin/users" ); },
-  createUser( name , role )    { return this.post( "/api/admin/users" , { display_name: name , role: role } ); },
-  reissueLogin( userId )       { return this.post( "/api/admin/users/" + userId + "/reissue-login" ); },
+  listTeam( offset )           { return this.request( "/api/team" + this.query( { offset: offset } ) ); },
+  // params is what Pager.params answers: the table's sort and search, or nothing.
+  listUsers( offset , params ) { return this.request( "/api/admin/users" + this.query( { offset: offset , ...params } ) ); },
+  userSessions( userId , offset ) { return this.request( "/api/admin/users/" + userId + "/sessions" + this.query( { offset: offset } ) ); },
+  revokeUserSession( userId , sessionId ) {
+    return this.post( "/api/admin/users/" + userId + "/sessions/" + encodeURIComponent( sessionId ) + "/revoke" );
+  },
+  createUser( name , role , options ) { return this.post( "/api/admin/users" , Object.assign( { display_name: name , role: role } , options ) ); },
+  renameUser( userId , name , expect ) { return this.post( "/api/admin/users/" + userId + "/rename" , { display_name: name , expect: expect } ); },
+  setUserRole( userId , role ) { return this.post( "/api/admin/users/" + userId + "/role" , { role: role } ); },
+  reissueLogin( userId , options ) { return this.post( "/api/admin/users/" + userId + "/reissue-login" , options ); },
+  cancelLoginLink( userId )    { return this.post( "/api/admin/users/" + userId + "/cancel-login-link" ); },
   setDisabled( userId , flag ) { return this.post( "/api/admin/users/" + userId + "/disabled" , { disabled: flag } ); },
   revokeAccess( userId )       { return this.post( "/api/admin/users/" + userId + "/revoke-access" ); },
   deleteUser( userId )         { return this.post( "/api/admin/users/" + userId + "/delete" ); },
-  listInvites()                { return this.request( "/api/admin/invite-links" ); },
-  createInvite( label , maxUses , days ) {
-    return this.post( "/api/admin/invite-links" , { label: label , max_uses: maxUses , days: days } );
+  listInvites( offset , params ) { return this.request( "/api/admin/invite-links" + this.query( { offset: offset , ...params } ) ); },
+  createInvite( label , maxUses , days , role ) {
+    return this.post( "/api/admin/invite-links" , { label: label , max_uses: maxUses , days: days , role: role || "user" } );
   },
+  renameInvite( linkId , label , expect ) {
+    return this.post( "/api/admin/invite-links/" + encodeURIComponent( linkId ) + "/rename" , { label: label , expect: expect } );
+  },
+  // days left out keeps the expiry.
+  setInviteLimits( linkId , maxUses , days ) {
+    return this.post( "/api/admin/invite-links/" + encodeURIComponent( linkId ) + "/limits" , days === null ? { max_uses: maxUses } : { max_uses: maxUses , days: days } );
+  },
+  switchOnInvite( linkId )     { return this.post( "/api/admin/invite-links/" + encodeURIComponent( linkId ) + "/switch-on" ); },
   revokeInvite( linkId )       { return this.post( "/api/admin/invite-links/" + encodeURIComponent( linkId ) + "/revoke" ); },
   deleteInvite( linkId )       { return this.post( "/api/admin/invite-links/" + encodeURIComponent( linkId ) + "/delete" ); },
   restoreInvite( linkId )      { return this.post( "/api/admin/invite-links/" + encodeURIComponent( linkId ) + "/restore" ); },
@@ -106,14 +157,39 @@ const Api = {
   // API keys. createKey's expiresInDays is passed through as-is including null,
   // because the server reads absent as "use the default" and 0 as "never
   // expires" -- collapsing them here would lose the distinction.
-  listKeys()                   { return this.request( "/api/keys" ); },
+  listKeys( offset , params )  { return this.request( "/api/keys" + this.query( { offset: offset , ...params } ) ); },
   createKey( name , role , expiresInDays ) {
     return this.post( "/api/keys" , { name: name , role: role , expires_in_days: expiresInDays } );
+  },
+  // expect is the name it is replacing: see Undo in the frontend reference.
+  renameKey( keyId , name , expect ) {
+    return this.post( "/api/keys/" + encodeURIComponent( keyId ) + "/rename" , { name: name , expect: expect } );
+  },
+  setKeyExpiry( keyId , days ) {
+    return this.post( "/api/keys/" + encodeURIComponent( keyId ) + "/expiry" , { expires_in_days: days } );
+  },
+  // Whether one of your own keys may make a login link for your account.
+  setKeySignIn( keyId , on ) {
+    return this.post( "/api/keys/" + encodeURIComponent( keyId ) + "/sign-in" , { may_sign_in: on } );
+  },
+  // Whether one of the owner's own admin keys may mint keys for other
+  // accounts (an outside admin tool such as ProjectPortal). Owner only.
+  setKeyMintKeys( keyId , on ) {
+    return this.post( "/api/keys/" + encodeURIComponent( keyId ) + "/mint-keys" , { may_mint_keys: on } );
   },
   revokeKey( keyId )           { return this.post( "/api/keys/" + encodeURIComponent( keyId ) + "/revoke" ); },
   deleteKey( keyId )           { return this.post( "/api/keys/" + encodeURIComponent( keyId ) + "/delete" ); },
   restoreKey( keyId )          { return this.post( "/api/keys/" + encodeURIComponent( keyId ) + "/restore" ); },
-  listAllKeys()                { return this.request( "/api/admin/keys" ); },
+  listAllKeys( offset , params ) { return this.request( "/api/admin/keys" + this.query( { offset: offset , ...params } ) ); },
+  createKeyFor( userId , name , role , expiresInDays ) {
+    return this.post( "/api/admin/keys" , { user_id: userId , name: name , role: role , expires_in_days: expiresInDays } );
+  },
+  renameAnyKey( keyId , name , expect ) {
+    return this.post( "/api/admin/keys/" + encodeURIComponent( keyId ) + "/rename" , { name: name , expect: expect } );
+  },
+  setAnyKeyExpiry( keyId , days ) {
+    return this.post( "/api/admin/keys/" + encodeURIComponent( keyId ) + "/expiry" , { expires_in_days: days } );
+  },
   revokeAnyKey( keyId )        { return this.post( "/api/admin/keys/" + encodeURIComponent( keyId ) + "/revoke" ); },
   deleteAnyKey( keyId )        { return this.post( "/api/admin/keys/" + encodeURIComponent( keyId ) + "/delete" ); },
   restoreAnyKey( keyId )       { return this.post( "/api/admin/keys/" + encodeURIComponent( keyId ) + "/restore" ); },
@@ -126,10 +202,40 @@ const Api = {
   logDay( date , query , before ) {
     return this.request( "/api/owner/logs/days/" + encodeURIComponent( date ) + this.query( { q: query , before: before } ) );
   },
+  logStreamPath()              { return "/api/owner/logs/stream"; },
   logDownloadPath( date )      { return "/api/owner/logs/days/" + encodeURIComponent( date ) + "/download"; },
   deleteLogDay( date )         { return this.post( "/api/owner/logs/days/" + encodeURIComponent( date ) + "/delete" ); },
   pruneLogs()                  { return this.post( "/api/owner/logs/prune" ); },
+  ipNames()                    { return this.request( "/api/owner/logs/ip-names" ); },
+  setIpName( target , name )   { return this.post( "/api/owner/logs/ip-names" , { target: target , name: name } ); },
+  deleteIpName( target )       { return this.post( "/api/owner/logs/ip-names/delete" , { target: target } ); },
 
+  // Where this account is signed in.
+  sessions( offset )           { return this.request( "/api/account/sessions" + this.query( { offset: offset } ) ); },
+  labelSession( sessionId , label , expect ) {
+    return this.post( "/api/account/sessions/" + encodeURIComponent( sessionId ) + "/label" , { label: label , expect: expect } );
+  },
+  revokeSession( sessionId )   { return this.post( "/api/account/sessions/" + encodeURIComponent( sessionId ) + "/revoke" ); },
+  revokeOtherSessions()        { return this.post( "/api/account/sessions/revoke-others" ); },
+
+  // config.yaml as the Settings screen (owner only). version is the one
+  // settings() returned; the server refuses a save against any other.
+  settings()                   { return this.request( "/api/owner/settings" ); },
+  saveSettings( version , changes ) {
+    return this.post( "/api/owner/settings" , { version: version , changes: changes } );
+  },
+
+  // "?a=1&b=2" from the fields that have a value, or "" when none do.
+  query( fields ) {
+    const params = new URLSearchParams();
+    Object.entries( fields ).forEach( function ( entry ) {
+      if ( entry[ 1 ] !== undefined && entry[ 1 ] !== null && entry[ 1 ] !== "" ) params.set( entry[ 0 ] , String( entry[ 1 ] ) );
+    } );
+    const text = params.toString();
+    return text ? "?" + text : "";
+  },
+
+  // ---- This app's own calls: videos, jobs, decks, Google. ----
   // Uploads. A chunk is raw bytes rather than JSON, so the CSRF token rides
   // in a header instead of the body -- the server checks it the same way.
   // A 409 carries "received": where the server wants the next chunk to start.
@@ -159,7 +265,7 @@ const Api = {
   addYoutube( url )            { return this.post( "/api/jobs/youtube" , { url: url } ); },
 
   // Jobs: always the caller's own.
-  listJobs()                   { return this.request( "/api/jobs" ); },
+  async listJobs()             { return ( await this.request( "/api/jobs" ) ).jobs; },
   getJob( jobId )              { return this.request( "/api/jobs/" + jobId ); },
   cancelJob( jobId )           { return this.post( "/api/jobs/" + jobId + "/cancel" ); },
   retryJob( jobId )            { return this.post( "/api/jobs/" + jobId + "/retry" ); },
@@ -212,21 +318,4 @@ const Api = {
   // where null puts a setting back to its default.
   getAppSettings()             { return this.request( "/api/settings" ); },
   saveAppSettings( changes )   { return this.post( "/api/settings" , { changes: changes } ); },
-
-  // config.yaml as the Settings screen (owner only). version is the one
-  // settings() returned; the server refuses a save against any other.
-  settings()                   { return this.request( "/api/owner/settings" ); },
-  saveSettings( version , changes ) {
-    return this.post( "/api/owner/settings" , { version: version , changes: changes } );
-  },
-
-  // "?a=1&b=2" from the fields that have a value, or "" when none do.
-  query( fields ) {
-    const params = new URLSearchParams();
-    Object.entries( fields ).forEach( function ( entry ) {
-      if ( entry[ 1 ] !== undefined && entry[ 1 ] !== null && entry[ 1 ] !== "" ) params.set( entry[ 0 ] , String( entry[ 1 ] ) );
-    } );
-    const text = params.toString();
-    return text ? "?" + text : "";
-  },
 };
