@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 
 from app.models import sessions
 
-from app.core.error_codes import CODE_OWNER_REQUIRED, CODE_SERVICE_ACCOUNT
+from app.core.error_codes import CODE_FORBIDDEN, CODE_OWNER_REQUIRED, CODE_SERVICE_ACCOUNT
 from app.models import api_keys, login_tokens, users
 from app.models.login_tokens import LinkOptions
 from app.tests.route_support import RoutesTestCase
@@ -126,6 +126,48 @@ class PortalAccountTest(RoutesTestCase):
         self.assertIn("ProjectPortal", printed.getvalue())
         with self.assertRaises(manage.ManageError):
             manage.command_portal_connect(self.store, self.holder.get(), Namespace(name="ProjectPortal", days=366))
+
+    def test_the_portal_signs_the_owner_in_only_once_allowed(self) -> None:
+        """owner_sign_in: the owner switches it on for the service account,
+        and only then may its key ask for a login link for the owner."""
+        credential, reply = self.connect(days=30)
+        service_id = reply["user_id"]
+        path = "/api/portal/owner-login-link"
+        status, me = self.call("GET", "/api/me", key=credential)
+        self.assertEqual(status, 200)
+        self.assertIn("owner_sign_in", me["capabilities"])
+        self.assertFalse(self.call("GET", "/api/owner/portal", cookie=self.owner_cookie)[1]["accounts"][0]["signs_in_owner"])
+        status, refusal = self.call("POST", path, key=credential, body={})
+        self.assertEqual((status, refusal.get("code")), (403, CODE_FORBIDDEN), f"before it was switched on: {refusal}")
+
+        # Only the owner switches it on: not another admin, and not for a person's account.
+        self.assertNotEqual(self.send(self.admin_cookie, "/api/owner/portal/owner-sign-in", user_id=service_id, on=True)[0], 200)
+        self.assertEqual(self.send(self.owner_cookie, "/api/owner/portal/owner-sign-in", user_id=self.user.id, on=True)[0], 404)
+        status, switched = self.send(self.owner_cookie, "/api/owner/portal/owner-sign-in", user_id=service_id, on=True)
+        self.assertEqual(status, 200, switched)
+        self.assertTrue(self.call("GET", "/api/owner/portal", cookie=self.owner_cookie)[1]["accounts"][0]["signs_in_owner"])
+
+        status, link = self.call("POST", path, key=credential, body={})
+        self.assertEqual((status, link.get("user_id"), link.get("max_uses")), (200, self.owner.id, 1), link)
+        self.assertTrue(0 < link["expires_in_seconds"] <= 15 * 60, link)
+        self.assertEqual(self.call("POST", "/api/login", body={"credential": link["login_path"].removeprefix("/login/")})[0], 200, "the link did not sign the owner in")
+
+        # A person's admin key, even the owner's, is not the portal's.
+        status, refusal = self.call("POST", path, key=self.admin_key, body={})
+        self.assertEqual((status, refusal.get("code")), (403, CODE_FORBIDDEN), f"a person's key: {refusal}")
+
+        # Revoking the key voids a link it made that is still unused.
+        _, unused = self.call("POST", path, key=credential, body={})
+        api_keys.revoke_api_key(self.store, reply["id"])
+        self.assertEqual(self.call("POST", "/api/login", body={"credential": unused["login_path"].removeprefix("/login/")})[0], 400)
+
+    def test_switching_the_portal_off_stops_it_signing_the_owner_in(self) -> None:
+        credential, reply = self.connect(days=30, owner_sign_in=True)
+        self.assertTrue(self.call("GET", "/api/owner/portal", cookie=self.owner_cookie)[1]["accounts"][0]["signs_in_owner"])
+        self.assertEqual(self.call("POST", "/api/portal/owner-login-link", key=credential, body={})[0], 200)
+        self.assertEqual(self.send(self.owner_cookie, "/api/owner/portal/owner-sign-in", user_id=reply["user_id"], on=False)[0], 200)
+        status, refusal = self.call("POST", "/api/portal/owner-login-link", key=credential, body={})
+        self.assertEqual((status, refusal.get("code")), (403, CODE_FORBIDDEN), refusal)
 
     def test_the_portal_reads_an_accounts_devices(self) -> None:
         """admin_sessions: the portal reads an ordinary account's devices to
