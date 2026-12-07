@@ -1180,7 +1180,7 @@ app_settings:
       help: "Highest video height downloaded. Slides are readable well below 4K, and downloads are the slow part."
     youtube_scan_height:
       label: "YouTube scan resolution"
-      help: "A small copy at this height is downloaded to find the slides, then each slide is captured at the download resolution straight from YouTube. 0 downloads the whole video at full resolution instead."
+      help: "A small copy at this height is downloaded to find the slides, while the video at the download resolution downloads alongside it for capturing them. 0 downloads only the full-resolution video and scans that instead."
     youtube_max_playlist_items:
       label: "Playlist limit"
       help: "Playlists and channels longer than this are cut off."

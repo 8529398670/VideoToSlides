@@ -14,10 +14,12 @@ cancelling is killing a process group rather than asking a thread nicely.
 """
 from __future__ import annotations
 
+import shutil
 import sys
 import threading
 import time
 import traceback
+from pathlib import Path
 from typing import Callable
 
 from app.core import config, db, machine, settings
@@ -50,11 +52,17 @@ def throttled_fetch_reporter(store: db.Store, job_id: int) -> Callable[[float], 
 
 
 SCAN_STEM = "scan"
+# The full-resolution video of a two-pass job, downloaded while the scan
+# copy is scanned, and the folder its partial files are written to.
+FULL_STEM = "full"
+FULL_TEMP_DIR = ".full-download"
+FULL_WAIT_INTERVAL = 0.5
 
 
 def two_pass(cfg: config.Config) -> bool:
-    """Whether YouTube videos are downloaded as a small scan copy, with the
-    slides captured at full resolution straight from YouTube."""
+    """Whether YouTube videos are downloaded as a small scan copy to find
+    the slides in, with the full-resolution video downloaded alongside it
+    for capturing them."""
     return 0 < cfg.youtube_scan_height < cfg.youtube_max_height
 
 
@@ -98,12 +106,91 @@ def download_video(cfg: config.Config, store: db.Store, job: jobs.Job, directory
     return found
 
 
-def stream_resolver(cfg: config.Config, store: db.Store, job: jobs.Job, source_file: str | None):
-    """For a scan copy, where to capture the full-resolution frames from."""
-    if job.source_kind != jobs.SOURCE_YOUTUBE or not job.source_url or not is_scan_copy(source_file):
+def existing_full(directory: Path) -> Path | None:
+    """A finished full-resolution download left by an earlier run (kept
+    with keep_source, or by a run that failed). yt-dlp writes partial files
+    to FULL_TEMP_DIR and moves the video here only once it is complete."""
+    found = sorted(path for path in directory.glob(f"{FULL_STEM}.*") if path.is_file())
+    return found[0] if found else None
+
+
+class FullDownload:
+    """Downloads a two-pass job's full-resolution video in a background
+    thread, so it arrives while the scan copy is downloaded and scanned;
+    the slides are then captured from it locally, in parallel, instead of
+    one by one from YouTube. A daemon thread: if the job ends first (fails,
+    or is cancelled), the worker process exits and takes the download
+    with it, and the next run clears its partial files."""
+
+    def __init__(self, cfg: config.Config, store: db.Store, job: jobs.Job, directory: Path) -> None:
+        self.progress = 0.0
+        self.path: Path | None = existing_full(directory)
+        self.error: Exception | None = None
+        self._done = threading.Event()
+        if self.path is not None:
+            self.progress = 1.0
+            self._done.set()
+            return
+        self._args = (cfg, store, job, directory)
+        threading.Thread(target=self._run, name=f"full-download-{job.id}", daemon=True).start()
+
+    def _on_progress(self, fraction: float) -> None:
+        self.progress = fraction
+
+    def _run(self) -> None:
+        cfg, store, job, directory = self._args
+        assert job.source_url
+        temp = directory / FULL_TEMP_DIR
+        shutil.rmtree(temp, ignore_errors=True)
+        temp.mkdir(parents=True, exist_ok=True)
+        sign_in = sign_in_for(store, job.user_id)
+        try:
+            path, _ = youtube.download(job.source_url, directory, temp, cfg.youtube_max_height,
+                                       self._on_progress, sign_in=sign_in, name=FULL_STEM)
+            after_youtube(store, job.user_id, sign_in)
+            self.path = path
+        except youtube.YouTubeError as error:
+            after_youtube(store, job.user_id, sign_in, error)
+            self.error = error
+        except Exception as error:  # noqa: BLE001 -- the stream is the fallback
+            self.error = error
+        finally:
+            shutil.rmtree(temp, ignore_errors=True)
+            self._done.set()
+
+    @property
+    def done(self) -> bool:
+        return self._done.is_set()
+
+    def wait(self, on_progress: Callable[[float], None]) -> Path | None:
+        while not self._done.wait(FULL_WAIT_INTERVAL):
+            on_progress(self.progress)
+        return self.path
+
+
+def wants_full(cfg: config.Config, job: jobs.Job, source: Path | None) -> bool:
+    """Whether this run scans a small copy and so needs the full video:
+    it has one already, or is about to download one."""
+    if job.source_kind != jobs.SOURCE_YOUTUBE or not job.source_url:
+        return False
+    return is_scan_copy(source.name) if source is not None else two_pass(cfg)
+
+
+def full_resolution(cfg: config.Config, store: db.Store, job: jobs.Job, full: FullDownload | None,
+                    report: Callable[[str, float], None]):
+    """Where to capture the full-resolution frames from: the background
+    download, waited for; or, if it failed, the stream straight from
+    YouTube (slow: one request per frame). None when there is no scan copy."""
+    if full is None:
         return None
 
-    def resolve() -> youtube.Stream:
+    def resolve() -> Path | youtube.Stream:
+        if not full.done:
+            log(job.id, "waiting for the full-resolution download to finish")
+        path = full.wait(lambda fraction: report(jobs.STATUS_DOWNLOADING, fraction))
+        if path is not None:
+            return path
+        log(job.id, f"full-resolution download failed, capturing from the stream instead: {full.error}")
         sign_in = sign_in_for(store, job.user_id)
         try:
             stream = youtube.resolve_stream(job.source_url, cfg.youtube_max_height, sign_in, cfg.tmp_dir)
@@ -158,6 +245,8 @@ def process(cfg: config.Config, store: db.Store, job: jobs.Job) -> None:
     report = throttled_reporter(store, job.id)
 
     source = files.source_path(cfg, job.id, job.source_file)
+    # Started first, so it shares the time the scan copy takes to download.
+    full = FullDownload(cfg, store, job, directory) if wants_full(cfg, job, source) else None
     if source is None:
         if job.source_kind != jobs.SOURCE_YOUTUBE or not job.source_url:
             raise WorkerError("the uploaded video is no longer on the server -- upload it again")
@@ -174,7 +263,7 @@ def process(cfg: config.Config, store: db.Store, job: jobs.Job) -> None:
         source, directory, scan_workers, extract_workers, report,
         log=lambda message: log(job.id, message),
         reuse_scan=job.reuse_scan, detect_choice=job.detect,
-        stream_resolver=stream_resolver(cfg, store, job, source.name),
+        full_resolution=full_resolution(cfg, store, job, full, report),
     )
     # A crop set in Review survives running the video again.
     crop = None
@@ -200,6 +289,8 @@ def process(cfg: config.Config, store: db.Store, job: jobs.Job) -> None:
     if not cfg.jobs_keep_source and not is_scan_copy(source.name):
         files.delete_source(cfg, job.id, source.name)
         jobs.set_source(store, job.id, None)
+    if not cfg.jobs_keep_source and full is not None and full.path is not None:
+        full.path.unlink(missing_ok=True)
 
 
 def run(arguments: list[str]) -> None:

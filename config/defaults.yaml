@@ -247,8 +247,9 @@ youtube:
   max_height: 1080
   # Height of the copy downloaded for finding the slides (the scan looks at
   # 160x90 frames, so a small copy is plenty and downloads much faster). The
-  # slides themselves are then captured at max_height straight from YouTube,
-  # without downloading the rest. 0 downloads the whole video at max_height.
+  # video at max_height downloads alongside it while it is scanned, and the
+  # slides are captured from that. 0 downloads only the video at max_height
+  # and scans it whole.
   scan_height: 360
   # Playlists and channels longer than this are cut off here.
   max_playlist_items: 200

@@ -152,23 +152,25 @@ def mark_build_steps(slides: list[Slide], slides_dir: Path, motion: np.ndarray |
 def process_video(video_path: Path, out_dir: Path, scan_workers: int, extract_workers: int,
                   report: Report, log: Callable[[str], None] = print, *,
                   reuse_scan: bool = False, detect_choice: dict | None = None,
-                  stream_resolver: "Callable[[], Stream | None] | None" = None) -> Result:
+                  full_resolution: "Callable[[], Path | Stream | None] | None" = None) -> Result:
     """reuse_scan: use the timeline and motion map a previous run saved,
     when both are there, instead of scanning again. detect_choice: the
     job's detection level (levels.py), applied on top of the tunables for
-    this run. stream_resolver: where to capture full-resolution frames
-    from, when video_path is only a low-resolution copy (see extract.py);
-    asked just before extraction."""
+    this run. full_resolution: where to capture full-resolution frames
+    from, when video_path is only a low-resolution copy -- a local file
+    (the full video, downloaded while the copy was scanned) or a Stream
+    (see extract.py); asked just before extraction, and may block until
+    that download is done."""
     with levels.applied(None):
         # The calibrated values, whatever the caller left in tunables: what
         # the scan and the noise filter's density are judged at.
         return _process(video_path, out_dir, scan_workers, extract_workers, report, log,
-                        reuse_scan, detect_choice, stream_resolver)
+                        reuse_scan, detect_choice, full_resolution)
 
 
 def _process(video_path: Path, out_dir: Path, scan_workers: int, extract_workers: int, report: Report,
              log: Callable[[str], None], reuse_scan: bool, detect_choice: dict | None,
-             stream_resolver: "Callable[[], Stream | None] | None") -> Result:
+             full_resolution: "Callable[[], Path | Stream | None] | None") -> Result:
     timeline = load_timeline(out_dir) if reuse_scan else None
     motion = load_motion(out_dir) if timeline is not None else None
     reuse = timeline is not None and motion is not None
@@ -207,17 +209,24 @@ def _process(video_path: Path, out_dir: Path, scan_workers: int, extract_workers
                 "(likely talking-head/dead-air, no slide on screen)")
         log(f"{len(scenes)} slide(s) after transition-burst merging")
 
-    report(STAGE_EXTRACTING, 0.0)
     stream = None
-    if stream_resolver is not None:
+    capture_path = video_path
+    if full_resolution is not None and timestamps:
         try:
-            stream = stream_resolver()
+            found = full_resolution()
         except Exception as error:  # noqa: BLE001 -- any failure means: use the local copy
-            log(f"full-resolution stream unavailable, capturing from the local copy: {error}")
+            log(f"full-resolution video unavailable, capturing from the local copy: {error}")
+            found = None
+        if isinstance(found, Path):
+            capture_path = found
+            log(f"capturing from the full-resolution download {found.name}")
+        else:
+            stream = found
+    report(STAGE_EXTRACTING, 0.0)
     work_dir = out_dir / WORK_DIR
     stats: dict = {}
     grabbed = extract.extract_frames_bulk(
-        str(video_path), timestamps, work_dir, extract_workers,
+        str(capture_path), timestamps, work_dir, extract_workers,
         lambda done, total: report(STAGE_EXTRACTING, done / total),
         stream=stream, stats=stats,
     )

@@ -3,7 +3,10 @@
     source.<ext>      the video, until extraction succeeds (see jobs.keep_source)
     scan.<ext>        instead, for YouTube: a small copy to find the slides in,
                       kept so Review can re-detect without downloading again
-                      (the slides come from the full-resolution stream)
+    full.<ext>        with scan.<ext>: the full-resolution video the slides
+                      are captured from, downloaded while the scan copy is
+                      scanned; deleted like source.<ext>
+    .full-download/   its partial files while it downloads
     timeline.npz      the scan's measurements, for re-detecting (runner.py)
     motion.png        where the picture moves (a webcam pane), for builds.py
     slides/           full-size slide images: the "folder of images"
