@@ -53,6 +53,7 @@ from app.routes import (
     slides,
     uploads,
     youtube,
+    youtube_cookies,
     api_docs_md,
     api_keys,
     auth,
@@ -155,6 +156,7 @@ MODULES = [
     slides,
     uploads,
     youtube,
+    youtube_cookies,
 ]
 
 # The switches of the features that can be off while the server runs, by

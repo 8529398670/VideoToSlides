@@ -109,6 +109,10 @@ const Review = {
     this.note = "";
     this.say( "" );
     Dom.text( Dom.get( "review-title" ) , job.title );
+    const level = ( job.detect && job.detect.level ) || "default";
+    Dom.text( Dom.get( "review-detect-status" ) , I18n.format( "review.detect_status" , {
+      level: I18n.get( "find_more.level_" + level ) } ) );
+    Dom.show( Dom.get( "review-find-more" ) , Boolean( job.can_rerun ) );
     this.renderGrid();
     this.renderCount();
     const dialog = Dom.get( "review-dialog" );

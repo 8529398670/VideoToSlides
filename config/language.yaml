@@ -23,6 +23,7 @@ nav:
   close: "Close"
   convert: "Videos"
   google: "Google Slides"
+  youtube_sign_in: "YouTube sign-in"
   skip: "Skip to content"
   # What a screen reader calls the two sets of links.
   top_label: "Top bar"
@@ -870,7 +871,9 @@ jobs:
   cropped: "Cropped to slide"
   rerun_button: "Run again"
   # {title} is the video's title. Empty this to run again without asking.
-  rerun_confirm: "Process “{title}” again? Its slides, exclusions and exported links are replaced. YouTube videos are downloaded again."
+  rerun_confirm: "Process “{title}” again from the start? Its slides, exclusions and exported links are replaced."
+  # {count} slides were captured from the small scan copy because YouTube's full-resolution stream failed for them.
+  lowres_frames: "{count} slide(s) are lower resolution: YouTube's full-quality stream didn't answer for them. Run again to retry."
   batch_progress: "{done} of {total} finished"
   batch_failed: "{count} failed"
   convert_all: "Convert all ({count})"
@@ -956,6 +959,9 @@ combine:
 
 review:
   count: "{included} of {total} slides included"
+  detect_label: "Detection"
+  # {level} is a find_more.level_* name.
+  detect_status: "Level: {level}"
   hint: "Click a slide to select it (✓), Shift-click to select a range, Ctrl-click (⌘-click on a Mac) to add or remove one. Then leave the selection out of the deck, bring it back (or press X), or keep only the selection. Faded slides are left out. Changes save straight away. Double-click a slide to view it. Slides marked “Build step” are earlier stages of the slide after them (bullets still appearing), so they start out left out."
   grid_label: "Slides"
   # {count} slides selected.
@@ -1007,6 +1013,86 @@ review:
   next_button: "Next →"
   exclude_button: "Exclude"
   include_button: "Include"
+
+find_more:
+  open_button: "Find more slides"
+  heading: "Find more slides"
+  banner_one: "Only one slide was found. That usually means the search was too strict for this video, so the slider starts one step looser. Watch the estimate as you move it."
+  banner_none: "No slides were found. The slider starts one step looser; if that still finds nothing, try Loose or Every N seconds."
+  card_hint_one: "Only one slide found? Try Find more slides to look harder."
+  card_hint_none: "Try Find more slides to look harder, or to capture a frame every few seconds."
+  # {level} is a level_* name below.
+  card_level: "Detection level: {level}"
+  level_label: "How hard to look"
+  level_strict: "Strict"
+  level_default: "Normal"
+  level_relaxed: "Relaxed"
+  level_loose: "Loose"
+  level_interval: "Every N seconds"
+  help_strict: "Only clear, full slide changes. Fewer false slides (camera shots, small animations); a subtle change may be missed."
+  help_default: "The normal search."
+  help_relaxed: "Smaller changes count too, such as slides that look alike or soft fades. Talking-head stretches are still skipped."
+  help_loose: "Nearly any change counts, and only the busiest talking-head stretches are skipped. Finds the most; expect extra frames to leave out in Review."
+  help_interval: "Ignores changes altogether and captures a frame every few seconds. Repeats are then removed. Always finds something, for videos where the other levels don't."
+  interval_label: "Seconds between captures"
+  advanced: "Advanced"
+  advanced_help: "The values the chosen level uses. Change one to fix it for this video; changing the level starts over from its own values."
+  reset_knobs: "Back to the level's values"
+  knob_coarse_diff_thresh: "Change threshold"
+  knob_coarse_diff_thresh_help: "How much the picture must change (average brightness, 0-255) to count. Lower finds more."
+  knob_gradual_min_area: "Fade area"
+  knob_gradual_min_area_help: "How much of the picture a slow fade must change (0-1) to count. Lower finds more."
+  knob_min_slide_sec: "Shortest slide (s)"
+  knob_min_slide_sec_help: "Changes closer together than this are one transition; the last one wins."
+  knob_noise_filter: "Skip talking-head stretches"
+  knob_noise_filter_help: "Leaves out long stretches of constant small changes (a camera on a speaker)."
+  knob_noise_min_rate: "Talking-head density"
+  knob_noise_min_rate_help: "Changes within 20 seconds that mark a talking-head stretch. Higher skips less."
+  knob_region_min_diff: "Duplicate strictness"
+  knob_region_min_diff_help: "How much of the picture (0-1) must differ for two captures not to be duplicates. Higher removes more."
+  # {count} captures this choice would make; {now} how many this video has now.
+  estimate: "{count} capture(s) with this setting ({now} now), before duplicates and build steps are taken out."
+  no_estimate: "No estimate for this video: it was processed before scans were kept. Applying runs the whole video again."
+  reset_note: "Your left-out slides start over; the crop is kept. This skips the download and the scan, so it's quick."
+  apply_button: "Find slides"
+  cancel_button: "Cancel"
+
+youtube_sign_in:
+  heading: "YouTube sign-in"
+  description: "YouTube refuses some downloads unless you're signed in (“confirm you're not a bot”, age-restricted and members-only videos). Give this app the cookies of a signed-in youtube.com session and your downloads use them. They're only used for your own videos and are never shown again."
+  not_saved: "No YouTube sign-in saved. Downloads run signed out."
+  # {count} cookies, {source} where they came from, {saved} and {expires} are dates.
+  saved: "Signed in with {count} cookies {source}, saved {saved}. They expire around {expires}."
+  saved_no_expiry: "Signed in with {count} cookies {source}, saved {saved}."
+  source_upload: "from a cookies.txt file"
+  # {browser} is the browser's name.
+  source_browser: "from {browser}"
+  stale: "YouTube recently refused a download as signed out, so these cookies have probably expired. Save fresh ones."
+  upload_button: "Upload cookies.txt"
+  replace_button: "Replace with a new cookies.txt"
+  drop_hint: "…or drop a cookies.txt file here."
+  remove_button: "Remove"
+  remove_confirm: "Remove your YouTube sign-in? Downloads go back to running signed out."
+  too_big: "That file is too big to be a cookies.txt."
+  saved_notice: "Saved. Your next YouTube downloads will be signed in."
+  importing: "Reading the browser's cookies… macOS may ask for permission."
+  import_heading: "Import from a browser on this computer"
+  import_description: "This server runs on your own computer, so it can read YouTube's cookies straight from a browser here. Sign in to youtube.com in that browser first. Chrome-based browsers ask for Keychain access; Safari needs Full Disk Access for the server."
+  browser_label: "Browser"
+  import_button: "Import"
+  browser_chrome: "Chrome"
+  browser_firefox: "Firefox"
+  browser_safari: "Safari"
+  browser_edge: "Edge"
+  browser_brave: "Brave"
+  browser_chromium: "Chromium"
+  browser_opera: "Opera"
+  browser_vivaldi: "Vivaldi"
+  howto_heading: "How to get a cookies.txt"
+  howto_1: "Install a cookies.txt exporter in your browser, such as “Get cookies.txt LOCALLY” (Chrome) or “cookies.txt” (Firefox)."
+  howto_2: "Sign in on youtube.com, then use the exporter on that tab to save cookies.txt."
+  howto_3: "Upload that file here. Only the YouTube and Google cookies in it are kept."
+  howto_note: "Tip: use a spare Google account. YouTube can flag accounts that are used for downloading. Signing out of youtube.com in that browser ends the session these cookies belong to."
 
 google:
   heading: "Google Slides"
@@ -1092,6 +1178,9 @@ app_settings:
     youtube_max_height:
       label: "YouTube download resolution"
       help: "Highest video height downloaded. Slides are readable well below 4K, and downloads are the slow part."
+    youtube_scan_height:
+      label: "YouTube scan resolution"
+      help: "A small copy at this height is downloaded to find the slides, then each slide is captured at the download resolution straight from YouTube. 0 downloads the whole video at full resolution instead."
     youtube_max_playlist_items:
       label: "Playlist limit"
       help: "Playlists and channels longer than this are cut off."

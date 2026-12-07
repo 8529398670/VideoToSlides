@@ -19,7 +19,7 @@ from starlette.responses import JSONResponse, Response
 from app.core.config import Config
 from app.core.db import Store
 from app.core.security import actor_from, check_csrf
-from app.models import jobs
+from app.models import jobs, youtube_cookies
 from app.apidocs import Reply, route
 from app.apidocs import Request as RequestType
 from app.routes.helpers import Refused, get_config, get_dispatcher, get_store
@@ -41,7 +41,14 @@ def queue_url(store: Store, cfg: Config, user_id: int, raw_url: Any) -> list[job
     url = youtube.normalize_url(raw_url)
     if url is None:
         raise youtube.YouTubeError("that is not a YouTube URL")
-    playlist, entries = youtube.expand(url, cfg.youtube_max_playlist_items)
+    cookies_txt = youtube_cookies.cookies_for(store, user_id)
+    sign_in = youtube.SignIn(cookies_txt) if cookies_txt else None
+    try:
+        playlist, entries = youtube.expand(url, cfg.youtube_max_playlist_items, sign_in, cfg.tmp_dir)
+    except youtube.YouTubeError as failure:
+        if sign_in is not None:
+            youtube_cookies.set_stale(store, user_id, sign_in.cookies_txt, failure.signed_out)
+        raise
     return _queue(store, user_id, playlist, entries)
 
 

@@ -174,6 +174,7 @@ class UploadsSection:
 class YoutubeSection:
     enabled: bool
     max_height: int
+    scan_height: int
     max_playlist_items: int
 
 
@@ -422,6 +423,7 @@ class Config:
 
     youtube_enabled: bool = True
     youtube_max_height: int = 1080
+    youtube_scan_height: int = 360
     youtube_max_playlist_items: int = 200
 
     # Without both, the one-click Google sign-in is switched off. The secret may
@@ -892,6 +894,7 @@ def validate(file: File) -> list[str]:
 
     youtube = file.youtube
     check(144 <= youtube.max_height <= 4320, "youtube.max_height must be 144-4320")
+    check(youtube.scan_height == 0 or 144 <= youtube.scan_height <= 1080, "youtube.scan_height must be 0 or 144-1080")
     check(1 <= youtube.max_playlist_items <= 5000, "youtube.max_playlist_items must be 1-5000")
 
     google = file.google
@@ -1130,6 +1133,7 @@ def project_values(file: File, port: int) -> dict[str, Any]:
         "upload_max_bytes": file.uploads.max_bytes,
         "youtube_enabled": file.youtube.enabled,
         "youtube_max_height": file.youtube.max_height,
+        "youtube_scan_height": file.youtube.scan_height,
         "youtube_max_playlist_items": file.youtube.max_playlist_items,
         "google_client_id": file.google.client_id.strip(),
         "google_client_secret": file.google.client_secret.strip(),

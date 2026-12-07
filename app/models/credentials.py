@@ -13,7 +13,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from datetime import datetime
 
-from app.core.db import BUCKET_GOOGLE_ACCOUNTS, BUCKET_USERS, Store, Transaction
+from app.core.db import BUCKET_GOOGLE_ACCOUNTS, BUCKET_USERS, BUCKET_YOUTUBE_COOKIES, Store, Transaction
 from app.core.db import BUCKET_API_KEYS
 from app.models import from_iso, to_iso, utc_now
 from app.models.api_keys import APIKey, void_what_keys_made_tx
@@ -264,6 +264,7 @@ def delete_user(store: Store, user_id: int, actor_id: int | None) -> Revoked | N
         )
         delete_user_jobs_tx(tx, user_id, actor_id)
         tx.delete(BUCKET_GOOGLE_ACCOUNTS, user_id)
+        tx.delete(BUCKET_YOUTUBE_COOKIES, user_id)
         tx.delete(BUCKET_USERS, user_id)
     return removed
 

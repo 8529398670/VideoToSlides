@@ -59,6 +59,11 @@ MIN_SLIDE_SEC = 3.0          # kept cuts closer together than this are treated a
                              # mid-render ghost captures; side effect: slides
                              # flipped through faster than this keep only the
                              # last one (they're unreadable in a lecture anyway).
+MAX_BURST_SEC = 0.0          # a burst stops growing this long after its first cut
+                             # and the next cut starts a new slide; 0 = no limit.
+                             # Only "Find more slides" sets it: at its loosest
+                             # thresholds a webcam pane fires constantly and
+                             # unlimited merging chained everything into one.
 
 # --- Capture timing ----------------------------------------------------------
 # Each slide's frame is captured just BEFORE the NEXT detected change, not
@@ -79,6 +84,7 @@ CAPTURE_MIN_AFTER_CUT_SEC = 0.5  # ...but never sooner than this after the slide
 # candidate DENSITY over time does: real slide gaps are tens of seconds to
 # minutes, noise fires every ~0.5-20 s. Dense runs are merged (bridging
 # short quiet gaps) and dropped if long enough.
+NOISE_FILTER_ENABLED = True  # off: keep every candidate (Review -> Find more slides).
 NOISE_WINDOW_SEC = 20.0      # window centered on each candidate for density.
 NOISE_MIN_RATE = 4           # candidates within the window to mark it "noisy".
                              # WARNING: 3 was tried and it silently deleted real

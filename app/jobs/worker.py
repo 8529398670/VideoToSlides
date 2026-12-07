@@ -24,6 +24,7 @@ from app.core import config, db, machine, settings
 from app.models import settings as settings_model
 from app.jobs import files
 from app.models import jobs
+from app.models import youtube_cookies
 from app.pipeline import runner
 from app.pipeline.probe import ProbeError
 from app.sources import youtube
@@ -48,6 +49,73 @@ def throttled_fetch_reporter(store: db.Store, job_id: int) -> Callable[[float], 
     return report
 
 
+SCAN_STEM = "scan"
+
+
+def two_pass(cfg: config.Config) -> bool:
+    """Whether YouTube videos are downloaded as a small scan copy, with the
+    slides captured at full resolution straight from YouTube."""
+    return 0 < cfg.youtube_scan_height < cfg.youtube_max_height
+
+
+def is_scan_copy(source_file: str | None) -> bool:
+    return bool(source_file) and source_file.split(".")[0] == SCAN_STEM
+
+
+def sign_in_for(store: db.Store, user_id: int) -> youtube.SignIn | None:
+    cookies_txt = youtube_cookies.cookies_for(store, user_id)
+    return youtube.SignIn(cookies_txt) if cookies_txt else None
+
+
+def after_youtube(store: db.Store, user_id: int, sign_in: youtube.SignIn | None,
+                  error: youtube.YouTubeError | None = None) -> None:
+    """Keep what a yt-dlp call learned about the user's cookies: the jar it
+    rewrote, and whether YouTube still took them as signed in."""
+    if sign_in is None:
+        return
+    if sign_in.updated:
+        youtube_cookies.refresh(store, user_id, sign_in.cookies_txt, sign_in.updated)
+    youtube_cookies.set_stale(store, user_id, sign_in.cookies_txt, error is not None and error.signed_out)
+
+
+def download_video(cfg: config.Config, store: db.Store, job: jobs.Job, directory,
+                   on_progress: Callable[[float], None]):
+    """Download a YouTube job's video: the scan copy, or the whole video
+    when two-pass is off. Returns (path, title)."""
+    assert job.source_url
+    sign_in = sign_in_for(store, job.user_id)
+    if two_pass(cfg):
+        height, name, smallest = cfg.youtube_scan_height, SCAN_STEM, True
+    else:
+        height, name, smallest = cfg.youtube_max_height, files.SOURCE_STEM, False
+    try:
+        found = youtube.download(job.source_url, directory, cfg.tmp_dir, height, on_progress,
+                                 sign_in=sign_in, name=name, smallest_fallback=smallest)
+    except youtube.YouTubeError as error:
+        after_youtube(store, job.user_id, sign_in, error)
+        raise
+    after_youtube(store, job.user_id, sign_in)
+    return found
+
+
+def stream_resolver(cfg: config.Config, store: db.Store, job: jobs.Job, source_file: str | None):
+    """For a scan copy, where to capture the full-resolution frames from."""
+    if job.source_kind != jobs.SOURCE_YOUTUBE or not job.source_url or not is_scan_copy(source_file):
+        return None
+
+    def resolve() -> youtube.Stream:
+        sign_in = sign_in_for(store, job.user_id)
+        try:
+            stream = youtube.resolve_stream(job.source_url, cfg.youtube_max_height, sign_in, cfg.tmp_dir)
+        except youtube.YouTubeError as error:
+            after_youtube(store, job.user_id, sign_in, error)
+            raise
+        after_youtube(store, job.user_id, sign_in)
+        return stream
+
+    return resolve
+
+
 def fetch(cfg: config.Config, store: db.Store, job: jobs.Job) -> None:
     """Download the video into the job's directory and put the job back in
     the queue, ready to process. A cancel meanwhile wins: the download is
@@ -56,8 +124,7 @@ def fetch(cfg: config.Config, store: db.Store, job: jobs.Job) -> None:
         raise WorkerError("the job has no YouTube link")
     directory = files.job_dir(cfg, job.id)
     directory.mkdir(parents=True, exist_ok=True)
-    source, title = youtube.download(job.source_url, directory, cfg.tmp_dir, cfg.youtube_max_height,
-                                     throttled_fetch_reporter(store, job.id))
+    source, title = download_video(cfg, store, job, directory, throttled_fetch_reporter(store, job.id))
     if jobs.finish_fetch(store, job.id, source.name, title):
         log(job.id, f"downloaded ahead {title!r}")
     else:
@@ -95,17 +162,19 @@ def process(cfg: config.Config, store: db.Store, job: jobs.Job) -> None:
         if job.source_kind != jobs.SOURCE_YOUTUBE or not job.source_url:
             raise WorkerError("the uploaded video is no longer on the server -- upload it again")
         report(jobs.STATUS_DOWNLOADING, 0.0)
-        source, title = youtube.download(
-            job.source_url, directory, cfg.tmp_dir, cfg.youtube_max_height,
-            lambda fraction: report(jobs.STATUS_DOWNLOADING, fraction),
-        )
+        source, title = download_video(cfg, store, job, directory,
+                                       lambda fraction: report(jobs.STATUS_DOWNLOADING, fraction))
         jobs.set_source(store, job.id, source.name, title)
         log(job.id, f"downloaded {title!r}")
 
+    if job.detect:
+        log(job.id, f"detection: {job.detect}")
     scan_workers, extract_workers = machine.worker_plan(cfg)
     result = runner.process_video(
         source, directory, scan_workers, extract_workers, report,
         log=lambda message: log(job.id, message),
+        reuse_scan=job.reuse_scan, detect_choice=job.detect,
+        stream_resolver=stream_resolver(cfg, store, job, source.name),
     )
     # A crop set in Review survives running the video again.
     crop = None
@@ -126,7 +195,9 @@ def process(cfg: config.Config, store: db.Store, job: jobs.Job) -> None:
         log(job.id, "cancelled before it finished; result discarded")
         return
     log(job.id, f"done: {len(result.slides)} slides")
-    if not cfg.jobs_keep_source:
+    # A scan copy is small and is what lets Review re-detect without
+    # downloading again, so it stays; a full video only with keep_source.
+    if not cfg.jobs_keep_source and not is_scan_copy(source.name):
         files.delete_source(cfg, job.id, source.name)
         jobs.set_source(store, job.id, None)
 

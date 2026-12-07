@@ -7,7 +7,7 @@ YouTube URL is submitted (youtube.py).
 """
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from anyio import from_thread
 from msgspec import Meta
@@ -20,9 +20,9 @@ from app.core.db import Store
 from app.core.logs import KIND_ADMIN
 from app.core.security import actor_from, check_csrf
 from app.google import oauth
-from app.jobs import crops, exports, files
+from app.jobs import crops, detection, exports, files
 from app.models import RestoreError, combined, jobs
-from app.pipeline import crop
+from app.pipeline import crop, levels
 from app.routes.helpers import (
     bad_request,
     error,
@@ -311,3 +311,53 @@ async def set_crop(request: Request, body: JobPath) -> dict[str, Any]:
     except crops.CropError as failure:
         return error(409, str(failure))
     return JSONResponse(updated.to_public(with_slides=True))
+
+
+@route("POST /api/jobs/{job_id}/detect/preview", summary="Estimate a detection choice", tag=TAG, raw_body=RAW,
+       errors=(400, 404), mcp_http=PAGE_ONLY)
+async def preview_detect(request: Request, body: JobPath) -> dict[str, Any]:
+    """{detect: {level, interval_sec?, knobs?}}: how many slides that choice
+    would find, from the saved scan -- before duplicate filtering -- and
+    every knob's resulting value. Nothing is changed."""
+    body = await read_json(request)
+    if body is None:
+        return bad_request("malformed request body")
+    if not check_csrf(request, body.get("csrf_token")):
+        return forbidden("invalid csrf token")
+    try:
+        choice = levels.clean(body.get("detect"))
+    except levels.DetectError as failure:
+        return bad_request(str(failure))
+    job = await owned_job(request)
+    if job is None or job.status not in jobs.RETRYABLE_STATUSES or not job.duration_sec:
+        return not_found("no such finished job")
+    return JSONResponse(await run(detection.preview, get_config(request), job, choice))
+
+
+class Redetect(JobPath):
+    level: Annotated[Literal["strict", "default", "relaxed", "loose", "interval"], Meta(
+        description="How hard to look: strict finds fewer slides, relaxed and loose more; interval captures every interval_sec seconds whatever the picture does.")] = "default"
+    interval_sec: Annotated[float, Meta(ge=levels.INTERVAL_MIN_SEC, le=levels.INTERVAL_MAX_SEC, description="Seconds between captures, for level interval.")] = levels.INTERVAL_DEFAULT_SEC
+    knobs: Annotated[dict[str, Any], Meta(description="Exact values that override the level: coarse_diff_thresh, gradual_min_area, min_slide_sec, max_burst_sec, noise_filter, noise_min_rate, region_min_diff.")] = {}
+
+
+@route(
+    "POST /api/jobs/{job_id}/redetect", summary="Find slides again", tag=TAG, errors=(400, 404, 409),
+    description="Run a finished video again with another detection level -- use it when too few (or too many) slides were found. "
+    "It reuses the saved scan, so it is much quicker than a full run. The slides are replaced, including any choices made about them; the crop is kept.",
+    mcp="redetect_job", destructive=True,
+)
+def redetect(request: Request, body: Redetect) -> dict[str, Any]:
+    job = own_job(request, body.job_id)
+    try:
+        choice = levels.clean({"level": body.level, "interval_sec": body.interval_sec, "knobs": body.knobs})
+    except levels.DetectError as failure:
+        raise Refused(400, str(failure)) from None
+    if not job.can_rerun:
+        raise Refused(409, "the uploaded video was not kept after processing -- upload it again"
+                      if job.status in jobs.RETRYABLE_STATUSES else "only a finished, failed or cancelled job can be run again")
+    queued = jobs.redetect_job(get_store(request), job.id, choice)
+    if queued is None:
+        raise Refused(409, "only a finished, failed or cancelled job can be run again")
+    from_thread.run_sync(get_dispatcher(request).poke)
+    return queued.to_public()

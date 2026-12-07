@@ -68,6 +68,10 @@
       "route": "GET /api/settings"
     },
     {
+      "reason": "Used by the page; an agent works through the tools for listing, queueing and converting videos.",
+      "route": "GET /api/youtube/cookies"
+    },
+    {
       "reason": "Scraped by Prometheus over HTTP.",
       "route": "GET /metrics"
     },
@@ -102,6 +106,10 @@
     {
       "reason": "Used by the page; an agent works through the tools for listing, queueing and converting videos.",
       "route": "POST /api/jobs/{job_id}/delete"
+    },
+    {
+      "reason": "Used by the page; an agent works through the tools for listing, queueing and converting videos.",
+      "route": "POST /api/jobs/{job_id}/detect/preview"
     },
     {
       "reason": "Used by the page; an agent works through the tools for listing, queueing and converting videos.",
@@ -2144,6 +2152,56 @@
       "name": "list_team",
       "route": "GET /api/team",
       "title": "List team"
+    },
+    {
+      "adminOnly": false,
+      "annotations": {
+        "destructiveHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Find slides again"
+      },
+      "description": "Run a finished video again with another detection level -- use it when too few (or too many) slides were found. It reuses the saved scan, so it is much quicker than a full run. The slides are replaced, including any choices made about them; the crop is kept.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "interval_sec": {
+            "default": 10.0,
+            "description": "Seconds between captures, for level interval.",
+            "maximum": 120.0,
+            "minimum": 2.0,
+            "type": "number"
+          },
+          "job_id": {
+            "description": "The job's id, from list_jobs.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "knobs": {
+            "description": "Exact values that override the level: coarse_diff_thresh, gradual_min_area, min_slide_sec, max_burst_sec, noise_filter, noise_min_rate, region_min_diff.",
+            "type": "object"
+          },
+          "level": {
+            "default": "default",
+            "description": "How hard to look: strict finds fewer slides, relaxed and loose more; interval captures every interval_sec seconds whatever the picture does.",
+            "enum": [
+              "strict",
+              "default",
+              "relaxed",
+              "loose",
+              "interval"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "type": "object"
+      },
+      "name": "redetect_job",
+      "route": "POST /api/jobs/{job_id}/redetect",
+      "title": "Find slides again"
     },
     {
       "adminOnly": false,

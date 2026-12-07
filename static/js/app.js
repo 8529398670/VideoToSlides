@@ -193,6 +193,8 @@ const App = {
     loading.push( Google.init( me ) );
     Export.init( me );
     Review.init();
+    FindMore.init();
+    loading.push( YoutubeSignIn.init( me ) );
     Upload.init( me );
     Youtube.init( me );
     loading.push( Jobs.init( me ) );

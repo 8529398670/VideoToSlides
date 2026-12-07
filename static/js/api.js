@@ -282,6 +282,9 @@ const Api = {
   // box: [x0, y0, x1, y1] as fractions of the frame, or null for full frames.
   setCrop( jobId , box )       { return this.post( "/api/jobs/" + jobId + "/crop" , { box: box } ); },
   detectCrop( jobId )          { return this.post( "/api/jobs/" + jobId + "/crop/detect" ); },
+  // Find more slides: an estimate from the saved scan, and running it.
+  previewDetect( jobId , detect ) { return this.post( "/api/jobs/" + jobId + "/detect/preview" , { detect: detect } ); },
+  redetectJob( jobId , detect )   { return this.post( "/api/jobs/" + jobId + "/redetect" , detect ); },
   setExcluded( jobId , n , excluded ) {
     return this.post( "/api/jobs/" + jobId + "/slides/" + n + "/exclude" , { excluded: excluded } );
   },
@@ -313,6 +316,10 @@ const Api = {
   googleStatus()               { return this.request( "/api/google" ); },
   googleConnect()              { return this.post( "/api/google/connect" ); },
   googleDisconnect()           { return this.post( "/api/google/disconnect" ); },
+  youtubeCookies()             { return this.request( "/api/youtube/cookies" ); },
+  saveYoutubeCookies( text )   { return this.post( "/api/youtube/cookies" , { cookies: text } ); },
+  importYoutubeCookies( browser ) { return this.post( "/api/youtube/cookies/import" , { browser: browser } ); },
+  deleteYoutubeCookies()       { return this.post( "/api/youtube/cookies/delete" ); },
 
   // The app's Settings screen (app/core/settings.py). changes: { key: value | null },
   // where null puts a setting back to its default.

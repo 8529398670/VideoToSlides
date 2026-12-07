@@ -453,6 +453,13 @@ const Jobs = {
         Jobs.act( function () { return Api.retryJob( job.id ); } );
       } ) );
     }
+    // Too few (or too many) slides: look again, harder or more strictly.
+    // Prominent when 0 or 1 were found, which is usually a miss.
+    const few = job.status === "ready" && job.slide_count <= 1;
+    if ( job.status === "ready" && job.can_rerun ) {
+      actions.push( this.button( "find_more.open_button" , function () { FindMore.open( job ); } ,
+        few ? "btn btn-sm btn-primary" : undefined ) );
+    }
     // Finished jobs can be processed again, e.g. after the pipeline improves.
     if ( job.status === "ready" && job.can_rerun ) {
       actions.push( this.button( "jobs.rerun_button" , function () {
@@ -491,6 +498,18 @@ const Jobs = {
     if ( job.status === "ready" && job.slide_count <= 2 && ( counts.candidates || 0 ) >= 40 ) {
       const hint = I18n.get( "jobs.camera_hint" );
       if ( hint !== "" ) body.push( Dom.el( "p" , { class: "small text-body-secondary" , text: hint } ) );
+    } else if ( few && job.can_rerun ) {
+      body.push( Dom.el( "p" , { class: "small text-body-secondary" ,
+        text: I18n.get( job.slide_count ? "find_more.card_hint_one" : "find_more.card_hint_none" ) } ) );
+    }
+    if ( job.status === "ready" && counts.lowres_frames ) {
+      body.push( Dom.el( "p" , { class: "small text-body-secondary" ,
+        text: I18n.format( "jobs.lowres_frames" , { count: counts.lowres_frames } ) } ) );
+    }
+    const detect = job.detect || {};
+    if ( detect.level && detect.level !== "default" ) {
+      body.push( Dom.el( "p" , { class: "small text-body-secondary" ,
+        text: I18n.format( "find_more.card_level" , { level: I18n.get( "find_more.level_" + detect.level ) } ) } ) );
     }
     if ( job.status === "failed" && job.error ) {
       body.push( Dom.el( "p" , { class: "alert alert-danger" , text: job.error } ) );

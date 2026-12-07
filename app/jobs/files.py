@@ -1,6 +1,11 @@
 """Where a job's files live. Everything is under <storage>/jobs/<id>/:
 
     source.<ext>      the video, until extraction succeeds (see jobs.keep_source)
+    scan.<ext>        instead, for YouTube: a small copy to find the slides in,
+                      kept so Review can re-detect without downloading again
+                      (the slides come from the full-resolution stream)
+    timeline.npz      the scan's measurements, for re-detecting (runner.py)
+    motion.png        where the picture moves (a webcam pane), for builds.py
     slides/           full-size slide images: the "folder of images"
     thumbs/           review-grid thumbnails, same names
     deck.pptx         the last PowerPoint export

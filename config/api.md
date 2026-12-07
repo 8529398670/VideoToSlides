@@ -2713,12 +2713,14 @@ Text, as `text/plain`.
 | POST | [`/api/jobs/{job_id}/crop`](#post-apijobsjob_idcrop) | Crop a video's slides | browser session or API key, anyone signed in |
 | POST | [`/api/jobs/{job_id}/crop/detect`](#post-apijobsjob_idcropdetect) | Find the slide area | browser session or API key, anyone signed in |
 | POST | [`/api/jobs/{job_id}/delete`](#post-apijobsjob_iddelete) | Delete a video | browser session or API key, anyone signed in |
+| POST | [`/api/jobs/{job_id}/detect/preview`](#post-apijobsjob_iddetectpreview) | Estimate a detection choice | browser session or API key, anyone signed in |
 | GET | [`/api/jobs/{job_id}/download/images`](#get-apijobsjob_iddownloadimages) | Download a video's slide images | browser session or API key, anyone signed in |
 | GET | [`/api/jobs/{job_id}/download/pdf`](#get-apijobsjob_iddownloadpdf) | Download a video's PDF | browser session or API key, anyone signed in |
 | GET | [`/api/jobs/{job_id}/download/pptx`](#get-apijobsjob_iddownloadpptx) | Download a video's PowerPoint | browser session or API key, anyone signed in |
 | POST | [`/api/jobs/{job_id}/export`](#post-apijobsjob_idexport) | Convert a video to a deck | browser session or API key, anyone signed in |
 | GET | [`/api/jobs/{job_id}/frames/{n}`](#get-apijobsjob_idframesn) | A slide's uncropped frame | browser session or API key, anyone signed in |
 | POST | [`/api/jobs/{job_id}/gslides/delete`](#post-apijobsjob_idgslidesdelete) | Trash a video's Google Slides deck | browser session or API key, anyone signed in |
+| POST | [`/api/jobs/{job_id}/redetect`](#post-apijobsjob_idredetect) | Find slides again | browser session or API key, anyone signed in |
 | POST | [`/api/jobs/{job_id}/restore`](#post-apijobsjob_idrestore) | Restore a deleted video | browser session or API key, anyone signed in |
 | POST | [`/api/jobs/{job_id}/retry`](#post-apijobsjob_idretry) | Run a video again | browser session or API key, anyone signed in |
 | POST | [`/api/jobs/{job_id}/slides/exclude`](#post-apijobsjob_idslidesexclude) | Leave slides out, or put them back | browser session or API key, anyone signed in |
@@ -2731,6 +2733,10 @@ Text, as `text/plain`.
 | POST | [`/api/uploads/{upload_id}/abort`](#post-apiuploadsupload_idabort) | Abandon an upload | browser session or API key, anyone signed in |
 | POST | [`/api/uploads/{upload_id}/chunk`](#post-apiuploadsupload_idchunk) | Send the next piece of an upload | browser session or API key, anyone signed in |
 | POST | [`/api/uploads/{upload_id}/complete`](#post-apiuploadsupload_idcomplete) | Finish an upload | browser session or API key, anyone signed in |
+| GET | [`/api/youtube/cookies`](#get-apiyoutubecookies) | YouTube sign-in status | browser session or API key, anyone signed in |
+| POST | [`/api/youtube/cookies`](#post-apiyoutubecookies) | Save YouTube cookies | browser session only, anyone signed in |
+| POST | [`/api/youtube/cookies/delete`](#post-apiyoutubecookiesdelete) | Remove YouTube cookies | browser session only, anyone signed in |
+| POST | [`/api/youtube/cookies/import`](#post-apiyoutubecookiesimport) | Import YouTube cookies from a browser | browser session only, anyone signed in |
 
 ### POST /api/batches/delete
 
@@ -3073,6 +3079,30 @@ An empty object.
 
 An empty object.
 
+### POST /api/jobs/{job_id}/detect/preview
+
+Estimate a detection choice
+
+|  |  |
+|---|---|
+| Who may call | browser session or API key, anyone signed in |
+| MCP tool | None, HTTP only: Used by the page; an agent works through the tools for listing, queueing and converting videos. |
+| Errors | 400, 401, 404, 429, 503 |
+
+**Parameters**
+
+| Name | In | Type | Required | Limits | Description |
+|---|---|---|---|---|---|
+| `job_id` | path | integer | yes | at least 1 | The job's id, from list_jobs. |
+
+**Request body**
+
+An empty object.
+
+**Reply 200**: Success
+
+An empty object.
+
 ### GET /api/jobs/{job_id}/download/images
 
 Download a video's slide images
@@ -3205,6 +3235,37 @@ Trash a video's Google Slides deck
 **Request body**
 
 An empty object.
+
+**Reply 200**: Success
+
+An empty object.
+
+### POST /api/jobs/{job_id}/redetect
+
+Find slides again
+
+Run a finished video again with another detection level -- use it when too few (or too many) slides were found. It reuses the saved scan, so it is much quicker than a full run. The slides are replaced, including any choices made about them; the crop is kept.
+
+|  |  |
+|---|---|
+| Who may call | browser session or API key, anyone signed in |
+| MCP tool | [`redetect_job`](mcp.md#redetect_job) |
+| Errors | 400, 401, 403, 404, 409, 429, 503 |
+
+**Parameters**
+
+| Name | In | Type | Required | Limits | Description |
+|---|---|---|---|---|---|
+| `job_id` | path | integer | yes | at least 1 | The job's id, from list_jobs. |
+
+**Request body**
+
+| Field | Type | Required | Limits | Description |
+|---|---|---|---|---|
+| `csrf_token` | string | no |  | From GET /api/me. Browser sessions only. |
+| `interval_sec` | number | no | 2 to 120; default `10` | Seconds between captures, for level interval. |
+| `knobs` | object | no |  | Exact values that override the level: coarse_diff_thresh, gradual_min_area, min_slide_sec, max_burst_sec, noise_filter, noise_min_rate, region_min_diff. |
+| `level` | string | no | one of `strict`, `default`, `relaxed`, `loose`, `interval`; default `default` | How hard to look: strict finds fewer slides, relaxed and loose more; interval captures every interval_sec seconds whatever the picture does. |
 
 **Reply 200**: Success
 
@@ -3481,6 +3542,71 @@ Finish an upload
 An empty object.
 
 **Reply 201**: Success
+
+An empty object.
+
+### GET /api/youtube/cookies
+
+YouTube sign-in status
+
+|  |  |
+|---|---|
+| Who may call | browser session or API key, anyone signed in |
+| MCP tool | None, HTTP only: Used by the page; an agent works through the tools for listing, queueing and converting videos. |
+| Errors | 401, 429, 503 |
+
+**Reply 200**: Success
+
+An empty object.
+
+### POST /api/youtube/cookies
+
+Save YouTube cookies
+
+|  |  |
+|---|---|
+| Who may call | browser session only, anyone signed in |
+| Errors | 400, 401, 403, 404, 429, 503 |
+
+**Request body**
+
+An empty object.
+
+**Reply 200**: Success
+
+An empty object.
+
+### POST /api/youtube/cookies/delete
+
+Remove YouTube cookies
+
+|  |  |
+|---|---|
+| Who may call | browser session only, anyone signed in |
+| Errors | 401, 403, 404, 429, 503 |
+
+**Request body**
+
+An empty object.
+
+**Reply 200**: Success
+
+An empty object.
+
+### POST /api/youtube/cookies/import
+
+Import YouTube cookies from a browser
+
+|  |  |
+|---|---|
+| Who may call | browser session only, anyone signed in |
+| Errors | 400, 401, 403, 404, 429, 503 |
+
+**Request body**
+
+An empty object.
+
+**Reply 200**: Success
 
 An empty object.
 

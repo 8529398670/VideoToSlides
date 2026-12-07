@@ -118,6 +118,13 @@ class Job:
     # the frame, "full_width", "full_height"}, or None for full frames.
     # width/height are the cropped size. Kept when the job runs again.
     crop: dict[str, Any] | None = None
+    # How hard to look for slides (app/pipeline/levels.py): {"level", and
+    # "interval_sec" / "knobs" when set}. None is the default level. Kept
+    # when the job runs again.
+    detect: dict[str, Any] | None = None
+    # The next run re-detects from the saved scan instead of scanning again
+    # (set by redetect_job, cleared by retry_job and when the run finishes).
+    reuse_scan: bool = False
 
     @property
     def active(self) -> bool:
@@ -203,6 +210,7 @@ class Job:
             "exports": self.exports,
             "gslides_url": self.gslides_url,
             "crop": self.crop["box"] if self.crop else None,
+            "detect": self.detect or {"level": "default"},
             # The uncropped frame, which thumbnails always show.
             "frame_width": self.crop["full_width"] if self.crop else self.width,
             "frame_height": self.crop["full_height"] if self.crop else self.height,
@@ -483,7 +491,7 @@ def finish_job(store: Store, job_id: int, width: int, height: int, duration_sec:
             # Build steps start out excluded: the completed slide after them
             # holds everything they show. One click in review brings any back.
             slides=[dict(slide, excluded=bool(slide.get("build_step"))) for slide in slides],
-            exports={}, finished_at=to_iso(utc_now()), crop=crop,
+            exports={}, finished_at=to_iso(utc_now()), crop=crop, reuse_scan=False,
         )
         return True
 
@@ -550,7 +558,22 @@ def retry_job(store: Store, job_id: int) -> Job | None:
         if record["status"] not in RETRYABLE_STATUSES:
             return False
         record.update(status=STATUS_QUEUED, progress=0.0, error=None, slides=[], counts={}, exports={},
-                      finished_at=None, run=record.get("run", 1) + 1)
+                      finished_at=None, run=record.get("run", 1) + 1, reuse_scan=False)
+        return True
+
+    return _update(store, job_id, mutate)
+
+
+def redetect_job(store: Store, job_id: int, detect: dict[str, Any]) -> Job | None:
+    """Run a finished job again with another detection choice, from its
+    saved scan where it has one. Like retry_job, the slides and exports go;
+    the crop stays."""
+    def mutate(record: Record) -> bool:
+        if record["status"] not in RETRYABLE_STATUSES:
+            return False
+        record.update(status=STATUS_QUEUED, progress=0.0, error=None, slides=[], counts={}, exports={},
+                      finished_at=None, run=record.get("run", 1) + 1, reuse_scan=True,
+                      detect=None if detect == {"level": "default"} else detect)
         return True
 
     return _update(store, job_id, mutate)

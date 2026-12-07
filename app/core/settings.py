@@ -82,6 +82,7 @@ FIELDS: tuple[Field, ...] = (
     _c("upload_max_gb", "processing", "upload_max_bytes", "float", 0.1, 1000, 0.1, scale=GB),
     _c("youtube_enabled", "processing", "youtube_enabled", "bool"),
     _c("youtube_max_height", "processing", "youtube_max_height", "choice", choices=(360, 480, 720, 1080, 1440, 2160)),
+    _c("youtube_scan_height", "processing", "youtube_scan_height", "choice", choices=(0, 240, 360, 480)),
     _c("youtube_max_playlist_items", "processing", "youtube_max_playlist_items", "int", 1, 5000, 1),
     # -- Google Slides (config.yaml google) --
     _c("google_client_id", "google", "google_client_id", "str"),

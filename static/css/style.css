@@ -1329,3 +1329,32 @@ dialog .toast-container { z-index: 1; }
 /* Settings: the CPU cores slider and its readout. */
 .cores-input { display: flex; flex-direction: column; gap: 0.25rem; min-width: min(16rem, 100%); }
 .cores-slider { width: 100%; padding: 0; border: 0; background: transparent; accent-color: var(--app-accent); }
+
+/* Find more slides (find_more.js). */
+.find-more-stops { display: flex; justify-content: space-between; gap: .25rem; }
+.find-more-stops span { flex: 1 1 0; text-align: center; }
+.find-more-stops span:first-child { text-align: left; }
+.find-more-stops span:last-child { text-align: right; }
+.find-more-knobs { display: flex; flex-direction: column; gap: .5rem; }
+.find-more-knob { display: flex; flex-wrap: wrap; gap: .125rem .75rem; align-items: center; }
+.find-more-knob label { flex: 1 1 0; min-width: 0; }
+.find-more-knob .form-control { flex: 0 0 7rem; }
+.find-more-knob span { flex: 1 1 100%; }
+.find-more-knob .is-pinned { border-color: var(--app-accent); }
+.find-more-estimate { margin: .75rem 0; }
+.find-more-strip {
+  position: relative;
+  height: 1.25rem;
+  border-radius: .25rem;
+  background: var(--bs-secondary-bg);
+  overflow: hidden;
+}
+.find-more-tick {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--app-accent);
+  opacity: .7;
+}

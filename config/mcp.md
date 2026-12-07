@@ -55,6 +55,7 @@ Every tool POST /mcp offers. Written by scripts/api_docs.sh from the registered 
 | [`list_jobs`](#list_jobs) | [`GET /api/jobs`](api.md#get-apijobs) | any key | List videos |
 | [`list_my_sessions`](#list_my_sessions) | [`GET /api/account/sessions`](api.md#get-apiaccountsessions) | any key | Your signed-in devices |
 | [`list_team`](#list_team) | [`GET /api/team`](api.md#get-apiteam) | any key | List team |
+| [`redetect_job`](#redetect_job) | [`POST /api/jobs/{job_id}/redetect`](api.md#post-apijobsjob_idredetect) | any key | Find slides again |
 | [`rename_account`](#rename_account) | [`POST /api/account/rename`](api.md#post-apiaccountrename) | any key | Rename your account |
 | [`retry_job`](#retry_job) | [`POST /api/jobs/{job_id}/retry`](api.md#post-apijobsjob_idretry) | any key | Run a video again |
 | [`revoke_my_other_sessions`](#revoke_my_other_sessions) | [`POST /api/account/sessions/revoke-others`](api.md#post-apiaccountsessionsrevoke-others) | any key | Sign out all your devices |
@@ -867,6 +868,25 @@ People with an active account, a page at a time: id and display name. Use the id
 | `limit` | integer | no | 1 to 1000; default `200` | Rows to return. Default 200. |
 | `offset` | integer | no | at least 0 | Rows to skip: the next value of the previous page. |
 
+## redetect_job
+
+Run a finished video again with another detection level -- use it when too few (or too many) slides were found. It reuses the saved scan, so it is much quicker than a full run. The slides are replaced, including any choices made about them; the crop is kept.
+
+|  |  |
+|---|---|
+| Route | [`POST /api/jobs/{job_id}/redetect`](api.md#post-apijobsjob_idredetect) |
+| Read only | no |
+| Destructive | yes |
+
+**Arguments**
+
+| Field | Type | Required | Limits | Description |
+|---|---|---|---|---|
+| `interval_sec` | number | no | 2 to 120; default `10` | Seconds between captures, for level interval. |
+| `job_id` | integer | yes | at least 1 | The job's id, from list_jobs. |
+| `knobs` | object | no |  | Exact values that override the level: coarse_diff_thresh, gradual_min_area, min_slide_sec, max_burst_sec, noise_filter, noise_min_rate, region_min_diff. |
+| `level` | string | no | one of `strict`, `default`, `relaxed`, `loose`, `interval`; default `default` | How hard to look: strict finds fewer slides, relaxed and loose more; interval captures every interval_sec seconds whatever the picture does. |
+
 ## rename_account
 
 Change your own display name (1-80 characters). expect, when given, is the name you think it has now; if someone changed it meanwhile the rename is refused with the current name, so nothing is overwritten unseen.
@@ -1079,6 +1099,7 @@ Routes an API key may call that have no tool, and why.
 | [`GET /api/mcp.json`](api.md#get-apimcpjson) | The MCP reference itself; tools/list gives the same list. |
 | [`GET /api/mcp.md`](api.md#get-apimcpmd) | The MCP reference itself, for people; tools/list gives the same list. |
 | [`GET /api/settings`](api.md#get-apisettings) | Used by the page; an agent works through the tools for listing, queueing and converting videos. |
+| [`GET /api/youtube/cookies`](api.md#get-apiyoutubecookies) | Used by the page; an agent works through the tools for listing, queueing and converting videos. |
 | [`GET /metrics`](api.md#get-metrics) | Scraped by Prometheus over HTTP. |
 | [`POST /api/admin/keys/{key_id}/revoke`](api.md#post-apiadminkeyskey_idrevoke) | Manages API keys, which no MCP tool does. |
 | [`POST /api/admin/users/{user_id}/keys`](api.md#post-apiadminusersuser_idkeys) | Makes an API key, which no MCP tool does. |
@@ -1088,6 +1109,7 @@ Routes an API key may call that have no tool, and why.
 | [`POST /api/jobs/{job_id}/crop`](api.md#post-apijobsjob_idcrop) | Used by the page; an agent works through the tools for listing, queueing and converting videos. |
 | [`POST /api/jobs/{job_id}/crop/detect`](api.md#post-apijobsjob_idcropdetect) | Used by the page; an agent works through the tools for listing, queueing and converting videos. |
 | [`POST /api/jobs/{job_id}/delete`](api.md#post-apijobsjob_iddelete) | Used by the page; an agent works through the tools for listing, queueing and converting videos. |
+| [`POST /api/jobs/{job_id}/detect/preview`](api.md#post-apijobsjob_iddetectpreview) | Used by the page; an agent works through the tools for listing, queueing and converting videos. |
 | [`POST /api/jobs/{job_id}/gslides/delete`](api.md#post-apijobsjob_idgslidesdelete) | Used by the page; an agent works through the tools for listing, queueing and converting videos. |
 | [`POST /api/jobs/{job_id}/restore`](api.md#post-apijobsjob_idrestore) | Used by the page; an agent works through the tools for listing, queueing and converting videos. |
 | [`POST /api/jobs/{job_id}/slides/{n}/exclude`](api.md#post-apijobsjob_idslidesnexclude) | Used by the page; an agent works through the tools for listing, queueing and converting videos. |

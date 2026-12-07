@@ -65,43 +65,110 @@ def _sampler(video_path: str, start_sec: float, duration_sec: float) -> list[str
 
 
 @dataclass
+class Timeline:
+    """What the scan measured at every sample, before any threshold: enough
+    to find the candidates again with other thresholds without decoding the
+    video again ("Find more slides" in Review). Saved with the job as
+    timeline.npz.
+
+    t: the sample's time. diff: mean luma change from the previous sample.
+    gradual / area: the change from the sample GRADUAL_WINDOW_SEC back, and
+    the fraction of cells it touched -- NaN until a chunk has that much
+    history."""
+    t: np.ndarray
+    diff: np.ndarray
+    gradual: np.ndarray
+    area: np.ndarray
+    window_sec: float
+
+    @classmethod
+    def empty(cls) -> "Timeline":
+        return cls(*(np.zeros(0, dtype=np.float32) for _ in range(4)), window_sec=T.GRADUAL_WINDOW_SEC)
+
+    @classmethod
+    def concat(cls, parts: list["Timeline"]) -> "Timeline":
+        if not parts:
+            return cls.empty()
+        order = np.argsort(np.concatenate([part.t for part in parts]), kind="stable")
+        pick = lambda name: np.concatenate([getattr(part, name) for part in parts])[order]  # noqa: E731
+        return cls(t=pick("t"), diff=pick("diff"), gradual=pick("gradual"), area=pick("area"),
+                   window_sec=parts[0].window_sec)
+
+    def save(self, path) -> None:
+        np.savez_compressed(path, t=self.t, diff=self.diff, gradual=self.gradual, area=self.area,
+                            window_sec=np.float32(self.window_sec))
+
+    @classmethod
+    def load(cls, path) -> "Timeline | None":
+        try:
+            with np.load(path) as data:
+                return cls(t=data["t"], diff=data["diff"], gradual=data["gradual"], area=data["area"],
+                           window_sec=float(data["window_sec"]))
+        except (OSError, KeyError, ValueError):
+            return None
+
+
+def candidates_from_timeline(timeline: Timeline) -> list[Candidate]:
+    """The candidate cuts under the current thresholds. Two tests per
+    sample: against the previous sample (a hard cut), and against the sample
+    GRADUAL_WINDOW_SEC back (a fade too gradual for the first), held off for
+    GRADUAL_WINDOW_SEC after any cut so a hard cut is never counted twice
+    (which would inflate the density noise suppression relies on).
+    Candidates closer than MIN_GAP_SEC to the last one are dropped."""
+    candidates: list[Candidate] = []
+    last_cut = float("-inf")
+    thresh, min_area, window = T.COARSE_DIFF_THRESH, T.GRADUAL_MIN_AREA, timeline.window_sec
+    for cut_time, diff, gradual, area in zip(timeline.t.tolist(), timeline.diff.tolist(),
+                                             timeline.gradual.tolist(), timeline.area.tolist()):
+        energy = None
+        if diff >= thresh:
+            energy = diff
+        elif gradual == gradual and cut_time - last_cut >= window and gradual >= thresh and area >= min_area:
+            energy = gradual  # (gradual == gradual is False for NaN)
+        if energy is None:
+            continue
+        last_cut = cut_time
+        if not candidates or (cut_time - candidates[-1]["start_sec"]) >= T.MIN_GAP_SEC:
+            candidates.append({"start_sec": cut_time, "energy": round(energy, 2)})
+    return candidates
+
+
+@dataclass
 class ScanResult:
     candidates: list[Candidate]
     # Per scan-frame pixel: in what fraction of samples it moved. Live video
     # layered over the slides (a webcam pane) moves in most samples; slide
     # content almost never. builds.py ignores the former.
     motion: np.ndarray
+    timeline: Timeline
 
 
 def scan_range(video_path: str, start_frame: int, end_frame: int, fps: float,
-               on_frames: Callable[[int], None] | None = None) -> tuple[list[Candidate], np.ndarray, int]:
+               on_frames: Callable[[int], None] | None = None) -> tuple[Timeline, np.ndarray, int]:
     """Sequential single pass over one chunk: one seek to its start, then
-    forward decoding only.
-
-    Two tests per sample: against the previous sample (a hard cut), and
-    against the sample GRADUAL_WINDOW_SEC back (a fade too gradual for the
-    first). See GRADUAL_WINDOW_SEC for why the second is held off after a
-    cut."""
+    forward decoding only. Measures every sample (see Timeline); the
+    thresholds are applied afterwards, by candidates_from_timeline."""
     command = _sampler(video_path, start_frame / fps, (end_frame - start_frame) / fps)
-    candidates: list[Candidate] = []
     moved = np.zeros((T.SCAN_HEIGHT, T.SCAN_WIDTH), dtype=np.int32)
     samples = 0
     window = max(2, round(T.GRADUAL_WINDOW_SEC * fps / T.STRIDE))
     history: deque[np.ndarray] = deque(maxlen=window)
-    last_cut = float("-inf")
+    times: list[float] = []
+    diffs: list[float] = []
+    graduals: list[float] = []
+    areas: list[float] = []
 
-    def fire(cut_time: float, energy: float) -> None:
-        nonlocal last_cut
-        last_cut = cut_time
-        if not candidates or (cut_time - candidates[-1]["start_sec"]) >= T.MIN_GAP_SEC:
-            candidates.append({"start_sec": cut_time, "energy": round(energy, 2)})
+    def timeline() -> Timeline:
+        return Timeline(t=np.asarray(times, dtype=np.float64), diff=np.asarray(diffs, dtype=np.float32),
+                        gradual=np.asarray(graduals, dtype=np.float32), area=np.asarray(areas, dtype=np.float32),
+                        window_sec=T.GRADUAL_WINDOW_SEC)
 
     process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     try:
         assert process.stdout is not None
         first = process.stdout.read(FRAME_BYTES)
         if len(first) < FRAME_BYTES:
-            return candidates, moved, samples
+            return timeline(), moved, samples
         prev_gray = _gray(first)
         cur_idx = start_frame
         while True:
@@ -116,17 +183,17 @@ def scan_range(video_path: str, start_frame: int, end_frame: int, fps: float,
             # The in-between frames were never compared, so the sampled frame
             # is the cut point -- accurate to within STRIDE frames, well inside
             # the capture window used downstream anyway.
-            cut_time = cur_idx / fps
             delta = np.abs(gray - prev_gray)
             moved += delta > T.MOTION_PIXEL_THRESH
             samples += 1
-            diff = float(delta.mean())
-            if diff >= T.COARSE_DIFF_THRESH:
-                fire(cut_time, diff)
-            elif len(history) == window and cut_time - last_cut >= T.GRADUAL_WINDOW_SEC:
-                gradual = float(np.abs(gray - history[0]).mean())
-                if gradual >= T.COARSE_DIFF_THRESH and changed_area(gray, history[0]) >= T.GRADUAL_MIN_AREA:
-                    fire(cut_time, gradual)
+            times.append(cur_idx / fps)
+            diffs.append(float(delta.mean()))
+            if len(history) == window:
+                graduals.append(float(np.abs(gray - history[0]).mean()))
+                areas.append(changed_area(gray, history[0]))
+            else:
+                graduals.append(float("nan"))
+                areas.append(float("nan"))
             prev_gray = gray
             if on_frames is not None:
                 on_frames(T.STRIDE)
@@ -135,13 +202,13 @@ def scan_range(video_path: str, start_frame: int, end_frame: int, fps: float,
             process.stdout.close()
         process.kill()
         process.wait()
-    return candidates, moved, samples
+    return timeline(), moved, samples
 
 
 def detect_candidates_parallel(video_path: str, info: VideoInfo, n_workers: int,
                                on_progress: Progress | None = None) -> ScanResult:
     """Scan the video in n_workers parallel chunks and merge the results into
-    one time-ordered candidate list."""
+    one time-ordered timeline and candidate list."""
     nb_frames = info.nb_frames
     n_workers = max(1, n_workers)
     chunk_frames = max(1, nb_frames // n_workers)
@@ -165,14 +232,8 @@ def detect_candidates_parallel(video_path: str, info: VideoInfo, n_workers: int,
     with ThreadPoolExecutor(max_workers=len(bounds)) as pool:
         results = list(pool.map(lambda b: scan_range(video_path, b[0], b[1], info.fps, advance), bounds))
 
-    all_candidates = sorted((c for chunk in results for c in chunk[0]), key=lambda c: c["start_sec"])
+    timeline = Timeline.concat([chunk[0] for chunk in results])
     total_samples = sum(chunk[2] for chunk in results)
     moved = sum((chunk[1] for chunk in results), np.zeros((T.SCAN_HEIGHT, T.SCAN_WIDTH), dtype=np.int32))
     motion = (moved / max(1, total_samples)).astype(np.float32)
-    # Merge candidates that fall within MIN_GAP_SEC across chunk boundaries.
-    merged: list[Candidate] = []
-    for c in all_candidates:
-        if merged and (c["start_sec"] - merged[-1]["start_sec"]) < T.MIN_GAP_SEC:
-            continue
-        merged.append(c)
-    return ScanResult(candidates=merged, motion=motion)
+    return ScanResult(candidates=candidates_from_timeline(timeline), motion=motion, timeline=timeline)
