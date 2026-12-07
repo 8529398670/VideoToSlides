@@ -285,6 +285,13 @@ const Api = {
   // Find more slides: an estimate from the saved scan, and running it.
   previewDetect( jobId , detect ) { return this.post( "/api/jobs/" + jobId + "/detect/preview" , { detect: detect } ); },
   redetectJob( jobId , detect )   { return this.post( "/api/jobs/" + jobId + "/redetect" , detect ); },
+  // Every slide back in or out of the deck as detection chose.
+  resetSlides( jobId )         { return this.post( "/api/jobs/" + jobId + "/slides/reset" ); },
+  // sec: seconds into the video (snapped to a frame), or null for the
+  // frame detection chose.
+  setSlideTime( jobId , n , sec ) {
+    return this.post( "/api/jobs/" + jobId + "/slides/" + n + "/time" , { sec: sec } );
+  },
   setExcluded( jobId , n , excluded ) {
     return this.post( "/api/jobs/" + jobId + "/slides/" + n + "/exclude" , { excluded: excluded } );
   },
@@ -304,11 +311,27 @@ const Api = {
   combinedPdfUrl( combo )      { return "/api/combined/" + combo.id + "/download/pdf"; },
 
   // URLs rather than calls: these are opened by <img> and download links.
-  // ?r= changes when a job is re-run, so the long image cache is never stale.
-  thumbUrl( job , n )          { return "/api/jobs/" + job.id + "/thumbs/" + n + "?r=" + job.run; },
-  slideUrl( job , n )          { return "/api/jobs/" + job.id + "/slides/" + n + "?r=" + job.run; },
+  // ?r= changes when a job is re-run or cropped, and when a slide is moved
+  // to another frame, so the long image cache is never stale.
+  imageRev( job , n ) {
+    const slide = ( job.slides || [] ).find( function ( item ) { return item.n === n; } );
+    return job.run + ( slide && slide.v ? "." + slide.v : "" );
+  },
+  thumbUrl( job , n )          { return "/api/jobs/" + job.id + "/thumbs/" + n + "?r=" + this.imageRev( job , n ); },
+  slideUrl( job , n )          { return "/api/jobs/" + job.id + "/slides/" + n + "?r=" + this.imageRev( job , n ); },
   // The uncropped capture -- the same picture as the thumbnail, full size.
-  frameUrl( job , n )          { return "/api/jobs/" + job.id + "/frames/" + n + "?r=" + job.run; },
+  frameUrl( job , n )          { return "/api/jobs/" + job.id + "/frames/" + n + "?r=" + this.imageRev( job , n ); },
+  // Any moment of the video, cut to the crop: a preview while re-timing.
+  peekUrl( job , sec )         { return "/api/jobs/" + job.id + "/peek?t=" + sec.toFixed( 3 ); },
+  // The video on YouTube, at a moment when given (whole seconds).
+  sourceUrl( job , sec ) {
+    const base = job.source_url;
+    if ( !base || job.source_kind !== "youtube" ) return "";
+    if ( sec === undefined ) return base;
+    const url = new URL( base );
+    url.searchParams.set( "t" , Math.floor( sec ) + "s" );
+    return url.toString();
+  },
   pptxUrl( job )               { return "/api/jobs/" + job.id + "/download/pptx"; },
   pdfUrl( job )                { return "/api/jobs/" + job.id + "/download/pdf"; },
   imagesUrl( job )             { return "/api/jobs/" + job.id + "/download/images"; },

@@ -31,6 +31,9 @@ SLIDES_DIR = "slides"
 # grid shows the crop -- or a crop being drawn -- on top of them.
 SLIDES_FULL_DIR = "slides_full"
 CROP_WORKERS = 4
+# A slide moved to another frame in Review keeps its detected capture here
+# (uncropped), so "back to detected time" needs no video.
+SLIDES_DETECTED_DIR = "slides_detected"
 THUMBS_DIR = "thumbs"
 WORK_DIR = "work"
 # The scan's motion map, kept so build detection can be re-run on a finished
@@ -73,7 +76,7 @@ def slide_name(n: int) -> str:
 
 
 def reset_output(out_dir: Path, keep_scan: bool = False) -> None:
-    for name in (SLIDES_DIR, SLIDES_FULL_DIR, THUMBS_DIR, WORK_DIR):
+    for name in (SLIDES_DIR, SLIDES_FULL_DIR, SLIDES_DETECTED_DIR, THUMBS_DIR, WORK_DIR):
         shutil.rmtree(out_dir / name, ignore_errors=True)
     if not keep_scan:
         (out_dir / MOTION_FILE).unlink(missing_ok=True)

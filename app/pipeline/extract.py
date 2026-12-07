@@ -27,7 +27,7 @@ STREAM_WORKERS = 4
 STREAM_ATTEMPTS = 2
 
 
-def _grab(input_args: list[str], ts: float, out_path: Path) -> bool:
+def grab_frame(input_args: list[str], ts: float, out_path: Path) -> bool:
     try:
         subprocess.run(
             # -pix_fmt yuvj420p: ffmpeg's JPEG encoder refuses limited-range
@@ -66,11 +66,11 @@ def extract_frames_bulk(video_path: str, timestamps: list[float], out_dir: Path,
         got = False
         if stream is not None:
             for _ in range(STREAM_ATTEMPTS):
-                if _grab(stream.ffmpeg_input(), ts, out_path):
+                if grab_frame(stream.ffmpeg_input(), ts, out_path):
                     got = True
                     break
         if not got:
-            got = _grab(["-i", video_path], ts, out_path)
+            got = grab_frame(["-i", video_path], ts, out_path)
             if got and stream is not None:
                 with lock:
                     lowres.append(out_paths.index(out_path))

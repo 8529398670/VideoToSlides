@@ -484,10 +484,20 @@ const Jobs = {
     const body = [
       Dom.el( "div" , { class: "job-title" , text: job.title } ),
       Dom.el( "div" , { class: "small text-body-secondary" , text: this.meta( job ) } ),
+    ];
+    // The video this came from, for opening it on YouTube again.
+    const source = Api.sourceUrl( job );
+    if ( source ) {
+      body.push( Dom.el( "div" , { class: "small" , children: [
+        Dom.el( "a" , { class: "source-link" , text: source ,
+          attrs: { href: source , target: "_blank" , rel: "noopener noreferrer" , title: I18n.get( "jobs.source_link_title" ) } } ),
+      ] } ) );
+    }
+    body.push(
       Dom.el( "div" , { class: "job-status" , children: [
         Dom.el( "span" , { class: "badge " + this.statusTone( job ) , text: this.statusText( job ) } ),
       ] } ),
-    ];
+    );
     if ( this.isActive( job ) && job.status !== "queued" ) {
       body.push( Dom.el( "progress" , { attrs: { max: "100" , value: String( Math.round( job.progress * 100 ) ) } } ) );
     }

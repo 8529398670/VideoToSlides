@@ -27,7 +27,7 @@ from app.models import settings as settings_model
 from app.jobs import files
 from app.models import jobs
 from app.models import youtube_cookies
-from app.pipeline import runner
+from app.pipeline import probe, runner
 from app.pipeline.probe import ProbeError
 from app.sources import youtube
 
@@ -203,6 +203,17 @@ def full_resolution(cfg: config.Config, store: db.Store, job: jobs.Job, full: Fu
     return resolve
 
 
+def capture_fps(scan_fps: float, full: FullDownload | None) -> float:
+    """The frame rate of the video the slides were captured from: the full
+    download's when there is one (a scan copy can have a lower rate)."""
+    if full is not None and full.path is not None and full.path.is_file():
+        try:
+            return probe.get_video_info(str(full.path)).fps
+        except ProbeError:
+            pass
+    return scan_fps
+
+
 def fetch(cfg: config.Config, store: db.Store, job: jobs.Job) -> None:
     """Download the video into the job's directory and put the job back in
     the queue, ready to process. A cancel meanwhile wins: the download is
@@ -278,7 +289,7 @@ def process(cfg: config.Config, store: db.Store, job: jobs.Job) -> None:
              "energy": s.energy, "build_step": s.build_step}
             for s in result.slides
         ],
-        crop=crop,
+        crop=crop, fps=capture_fps(result.fps, full),
     )
     if not finished:
         log(job.id, "cancelled before it finished; result discarded")

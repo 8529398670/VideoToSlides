@@ -303,6 +303,7 @@ class Stream:
     height: int | None
     # YouTube answers 403 for a freshly signed URL until this Unix time.
     available_at: float = 0.0
+    fps: float | None = None
 
     def wait_until_available(self) -> None:
         delay = self.available_at - time.time()
@@ -344,6 +345,6 @@ def resolve_stream(url: str, max_height: int, sign_in: SignIn | None = None,
     except Exception as error:  # noqa: BLE001
         raise _failure(error, sign_in) from None
     stream = Stream(url=media_url, headers=headers, width=chosen.get("width"), height=chosen.get("height"),
-                    available_at=float(chosen.get("available_at") or 0))
+                    available_at=float(chosen.get("available_at") or 0), fps=chosen.get("fps") or None)
     stream.wait_until_available()
     return stream

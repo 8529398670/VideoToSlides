@@ -1,10 +1,11 @@
-// YouTube sign-in: the cookies of a signed-in youtube.com session, so this
+// YouTube cookies: those of a signed-in youtube.com session, so this
 // account's YouTube downloads run signed in (fewer "confirm you're not a
 // bot" refusals; age-restricted and members-only videos work).
 //
-// Two ways in: a cookies.txt file (picked or dropped), which works
-// everywhere, and -- for the owner, on a server running on their own
-// computer -- reading them straight from a browser there. The server never
+// Three ways in: a cookies.txt file (picked or dropped) and pasted text (a
+// cookies.txt, a JSON export or a Cookie header), which work everywhere,
+// and -- for the owner, on a server running on their own computer --
+// reading them straight from a browser there. The server never
 // sends the cookies back; this screen only ever sees how many there are and
 // when they expire.
 const YoutubeSignIn = {
@@ -34,6 +35,10 @@ const YoutubeSignIn = {
       const file = event.dataTransfer && event.dataTransfer.files[ 0 ];
       if ( file ) YoutubeSignIn.upload( file );
     } );
+    const pasted = Dom.get( "yt-cookies-text" );
+    const pasteSave = Dom.get( "yt-cookies-paste-save" );
+    pasted.addEventListener( "input" , function () { pasteSave.disabled = pasted.value.trim() === ""; } );
+    pasteSave.addEventListener( "click" , this.savePasted.bind( this ) );
     Dom.get( "yt-cookies-remove" ).addEventListener( "click" , this.remove.bind( this ) );
     Dom.get( "yt-cookies-import-go" ).addEventListener( "click" , this.importFromBrowser.bind( this ) );
     await this.refresh();
@@ -104,6 +109,25 @@ const YoutubeSignIn = {
       this.say( I18n.get( "youtube_sign_in.saved_notice" ) , true );
     } catch ( error ) {
       this.say( error.message , false );
+    }
+  },
+
+  async savePasted() {
+    const pasted = Dom.get( "yt-cookies-text" );
+    const button = Dom.get( "yt-cookies-paste-save" );
+    if ( new Blob( [ pasted.value ] ).size > 256 * 1024 ) {
+      this.say( I18n.get( "youtube_sign_in.too_big" ) , false );
+      return;
+    }
+    button.disabled = true;
+    try {
+      this.render( await Api.saveYoutubeCookies( pasted.value ) );
+      // The cookies are a credential: once saved, they leave the page.
+      pasted.value = "";
+      this.say( I18n.get( "youtube_sign_in.saved_notice" ) , true );
+    } catch ( error ) {
+      this.say( error.message , false );
+      button.disabled = false;
     }
   },
 

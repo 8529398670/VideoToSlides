@@ -2720,12 +2720,15 @@ Text, as `text/plain`.
 | POST | [`/api/jobs/{job_id}/export`](#post-apijobsjob_idexport) | Convert a video to a deck | browser session or API key, anyone signed in |
 | GET | [`/api/jobs/{job_id}/frames/{n}`](#get-apijobsjob_idframesn) | A slide's uncropped frame | browser session or API key, anyone signed in |
 | POST | [`/api/jobs/{job_id}/gslides/delete`](#post-apijobsjob_idgslidesdelete) | Trash a video's Google Slides deck | browser session or API key, anyone signed in |
+| GET | [`/api/jobs/{job_id}/peek`](#get-apijobsjob_idpeek) | A frame of the video at any moment | browser session or API key, anyone signed in |
 | POST | [`/api/jobs/{job_id}/redetect`](#post-apijobsjob_idredetect) | Find slides again | browser session or API key, anyone signed in |
 | POST | [`/api/jobs/{job_id}/restore`](#post-apijobsjob_idrestore) | Restore a deleted video | browser session or API key, anyone signed in |
 | POST | [`/api/jobs/{job_id}/retry`](#post-apijobsjob_idretry) | Run a video again | browser session or API key, anyone signed in |
 | POST | [`/api/jobs/{job_id}/slides/exclude`](#post-apijobsjob_idslidesexclude) | Leave slides out, or put them back | browser session or API key, anyone signed in |
+| POST | [`/api/jobs/{job_id}/slides/reset`](#post-apijobsjob_idslidesreset) | Put the slide choice back to what was detected | browser session or API key, anyone signed in |
 | GET | [`/api/jobs/{job_id}/slides/{n}`](#get-apijobsjob_idslidesn) | A slide image | browser session or API key, anyone signed in |
 | POST | [`/api/jobs/{job_id}/slides/{n}/exclude`](#post-apijobsjob_idslidesnexclude) | Leave one slide out, or put it back | browser session or API key, anyone signed in |
+| POST | [`/api/jobs/{job_id}/slides/{n}/time`](#post-apijobsjob_idslidesntime) | Move a slide to another moment of the video | browser session or API key, anyone signed in |
 | GET | [`/api/jobs/{job_id}/thumbs/{n}`](#get-apijobsjob_idthumbsn) | A slide thumbnail | browser session or API key, anyone signed in |
 | GET | [`/api/settings`](#get-apisettings) | Video settings | browser session or API key, admins |
 | POST | [`/api/settings`](#post-apisettings) | Save video settings | browser session only, admins |
@@ -2733,7 +2736,7 @@ Text, as `text/plain`.
 | POST | [`/api/uploads/{upload_id}/abort`](#post-apiuploadsupload_idabort) | Abandon an upload | browser session or API key, anyone signed in |
 | POST | [`/api/uploads/{upload_id}/chunk`](#post-apiuploadsupload_idchunk) | Send the next piece of an upload | browser session or API key, anyone signed in |
 | POST | [`/api/uploads/{upload_id}/complete`](#post-apiuploadsupload_idcomplete) | Finish an upload | browser session or API key, anyone signed in |
-| GET | [`/api/youtube/cookies`](#get-apiyoutubecookies) | YouTube sign-in status | browser session or API key, anyone signed in |
+| GET | [`/api/youtube/cookies`](#get-apiyoutubecookies) | YouTube cookies status | browser session or API key, anyone signed in |
 | POST | [`/api/youtube/cookies`](#post-apiyoutubecookies) | Save YouTube cookies | browser session only, anyone signed in |
 | POST | [`/api/youtube/cookies/delete`](#post-apiyoutubecookiesdelete) | Remove YouTube cookies | browser session only, anyone signed in |
 | POST | [`/api/youtube/cookies/import`](#post-apiyoutubecookiesimport) | Import YouTube cookies from a browser | browser session only, anyone signed in |
@@ -3240,6 +3243,27 @@ An empty object.
 
 An empty object.
 
+### GET /api/jobs/{job_id}/peek
+
+A frame of the video at any moment
+
+|  |  |
+|---|---|
+| Who may call | browser session or API key, anyone signed in |
+| MCP tool | None, HTTP only: Used by the page; an agent works through the tools for listing, queueing and converting videos. |
+| Errors | 400, 401, 404, 409, 429, 503 |
+
+**Parameters**
+
+| Name | In | Type | Required | Limits | Description |
+|---|---|---|---|---|---|
+| `job_id` | path | integer | yes | at least 1 | The job's id, from list_jobs. |
+| `t` | query | number | no | 0 to 604800 | Seconds into the video. |
+
+**Reply 200**: Success
+
+Text, as `image/jpeg`.
+
 ### POST /api/jobs/{job_id}/redetect
 
 Find slides again
@@ -3356,6 +3380,37 @@ Choose which slides go in the deck. excluded: true leaves the numbered slides ou
 | `included_count` | integer | yes |  |  |
 | `ok` | boolean | yes |  |  |
 
+### POST /api/jobs/{job_id}/slides/reset
+
+Put the slide choice back to what was detected
+
+Every slide goes back in or out of the deck as detection first chose: build steps out, the rest in.
+
+|  |  |
+|---|---|
+| Who may call | browser session or API key, anyone signed in |
+| MCP tool | [`reset_slide_selection`](mcp.md#reset_slide_selection) |
+| Errors | 400, 401, 403, 404, 409, 429, 503 |
+
+**Parameters**
+
+| Name | In | Type | Required | Limits | Description |
+|---|---|---|---|---|---|
+| `job_id` | path | integer | yes | at least 1 | The job's id, from list_jobs. |
+
+**Request body**
+
+| Field | Type | Required | Limits | Description |
+|---|---|---|---|---|
+| `csrf_token` | string | no |  | From GET /api/me. Browser sessions only. |
+
+**Reply 200**: Success
+
+| Field | Type | Required | Limits | Description |
+|---|---|---|---|---|
+| `included_count` | integer | yes |  |  |
+| `ok` | boolean | yes |  |  |
+
 ### GET /api/jobs/{job_id}/slides/{n}
 
 A slide image
@@ -3401,6 +3456,42 @@ An empty object.
 **Reply 200**: Success
 
 An empty object.
+
+### POST /api/jobs/{job_id}/slides/{n}/time
+
+Move a slide to another moment of the video
+
+Make the slide show the frame at sec (seconds into the video, snapped to a whole frame), or with sec null, the frame detection chose. Its image and thumbnail change, and decks made before are cleared.
+
+|  |  |
+|---|---|
+| Who may call | browser session or API key, anyone signed in |
+| MCP tool | [`set_slide_time`](mcp.md#set_slide_time) |
+| Errors | 400, 401, 403, 404, 409, 429, 503 |
+
+**Parameters**
+
+| Name | In | Type | Required | Limits | Description |
+|---|---|---|---|---|---|
+| `job_id` | path | integer | yes | at least 1 | The job's id, from list_jobs. |
+| `n` | path | integer | yes | at least 0 | The slide's number, from get_job. |
+
+**Request body**
+
+| Field | Type | Required | Limits | Description |
+|---|---|---|---|---|
+| `csrf_token` | string | no |  | From GET /api/me. Browser sessions only. |
+| `sec` | number or null | no |  | Seconds into the video, or null for the frame detection chose. |
+
+**Reply 200**: Success
+
+| Field | Type | Required | Limits | Description |
+|---|---|---|---|---|
+| `auto_captured_sec` | number | yes |  |  |
+| `captured_sec` | number | yes |  |  |
+| `n` | integer | yes |  |  |
+| `ok` | boolean | yes |  |  |
+| `v` | integer | yes |  |  |
 
 ### GET /api/jobs/{job_id}/thumbs/{n}
 
@@ -3547,7 +3638,7 @@ An empty object.
 
 ### GET /api/youtube/cookies
 
-YouTube sign-in status
+YouTube cookies status
 
 |  |  |
 |---|---|

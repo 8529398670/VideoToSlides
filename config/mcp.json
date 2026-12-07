@@ -49,6 +49,10 @@
     },
     {
       "reason": "Used by the page; an agent works through the tools for listing, queueing and converting videos.",
+      "route": "GET /api/jobs/{job_id}/peek"
+    },
+    {
+      "reason": "Used by the page; an agent works through the tools for listing, queueing and converting videos.",
       "route": "GET /api/jobs/{job_id}/slides/{n}"
     },
     {
@@ -2239,6 +2243,33 @@
     {
       "adminOnly": false,
       "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Put the slide choice back to what was detected"
+      },
+      "description": "Every slide goes back in or out of the deck as detection first chose: build steps out, the rest in.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "job_id": {
+            "description": "The job's id, from list_jobs.",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "type": "object"
+      },
+      "name": "reset_slide_selection",
+      "route": "POST /api/jobs/{job_id}/slides/reset",
+      "title": "Put the slide choice back to what was detected"
+    },
+    {
+      "adminOnly": false,
+      "annotations": {
         "destructiveHint": true,
         "openWorldHint": false,
         "readOnlyHint": false,
@@ -2382,6 +2413,46 @@
       "name": "set_shortcuts",
       "route": "POST /api/account/shortcuts",
       "title": "Change your keyboard shortcuts"
+    },
+    {
+      "adminOnly": false,
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Move a slide to another moment of the video"
+      },
+      "description": "Make the slide show the frame at sec (seconds into the video, snapped to a whole frame), or with sec null, the frame detection chose. Its image and thumbnail change, and decks made before are cleared.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "job_id": {
+            "description": "The job's id, from list_jobs.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "n": {
+            "description": "The slide's number, from get_job.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sec": {
+            "description": "Seconds into the video, or null for the frame detection chose.",
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "job_id",
+          "n"
+        ],
+        "type": "object"
+      },
+      "name": "set_slide_time",
+      "route": "POST /api/jobs/{job_id}/slides/{n}/time",
+      "title": "Move a slide to another moment of the video"
     },
     {
       "adminOnly": false,

@@ -57,11 +57,13 @@ Every tool POST /mcp offers. Written by scripts/api_docs.sh from the registered 
 | [`list_team`](#list_team) | [`GET /api/team`](api.md#get-apiteam) | any key | List team |
 | [`redetect_job`](#redetect_job) | [`POST /api/jobs/{job_id}/redetect`](api.md#post-apijobsjob_idredetect) | any key | Find slides again |
 | [`rename_account`](#rename_account) | [`POST /api/account/rename`](api.md#post-apiaccountrename) | any key | Rename your account |
+| [`reset_slide_selection`](#reset_slide_selection) | [`POST /api/jobs/{job_id}/slides/reset`](api.md#post-apijobsjob_idslidesreset) | any key | Put the slide choice back to what was detected |
 | [`retry_job`](#retry_job) | [`POST /api/jobs/{job_id}/retry`](api.md#post-apijobsjob_idretry) | any key | Run a video again |
 | [`revoke_my_other_sessions`](#revoke_my_other_sessions) | [`POST /api/account/sessions/revoke-others`](api.md#post-apiaccountsessionsrevoke-others) | any key | Sign out all your devices |
 | [`revoke_my_session`](#revoke_my_session) | [`POST /api/account/sessions/{session_id}/revoke`](api.md#post-apiaccountsessionssession_idrevoke) | any key | Sign out one of your devices |
 | [`revoke_my_session_bulk`](#revoke_my_session_bulk) | [`POST /api/bulk/account/sessions/revoke`](api.md#post-apibulkaccountsessionsrevoke) | any key | Sign out one of your devices, for many at once |
 | [`set_shortcuts`](#set_shortcuts) | [`POST /api/account/shortcuts`](api.md#post-apiaccountshortcuts) | any key | Change your keyboard shortcuts |
+| [`set_slide_time`](#set_slide_time) | [`POST /api/jobs/{job_id}/slides/{n}/time`](api.md#post-apijobsjob_idslidesntime) | any key | Move a slide to another moment of the video |
 | [`set_slides_excluded`](#set_slides_excluded) | [`POST /api/jobs/{job_id}/slides/exclude`](api.md#post-apijobsjob_idslidesexclude) | any key | Leave slides out, or put them back |
 | [`set_theme`](#set_theme) | [`POST /api/account/theme`](api.md#post-apiaccounttheme) | any key | Pick your theme |
 | [`set_themes`](#set_themes) | [`POST /api/account/themes`](api.md#post-apiaccountthemes) | any key | Replace your own themes |
@@ -904,6 +906,22 @@ Change your own display name (1-80 characters). expect, when given, is the name 
 | `display_name` | string | yes | 1 to 80 characters |  |
 | `expect` | string or null | no |  |  |
 
+## reset_slide_selection
+
+Every slide goes back in or out of the deck as detection first chose: build steps out, the rest in.
+
+|  |  |
+|---|---|
+| Route | [`POST /api/jobs/{job_id}/slides/reset`](api.md#post-apijobsjob_idslidesreset) |
+| Read only | no |
+| Destructive | no |
+
+**Arguments**
+
+| Field | Type | Required | Limits | Description |
+|---|---|---|---|---|
+| `job_id` | integer | yes | at least 1 | The job's id, from list_jobs. |
+
 ## retry_job
 
 Queue a finished, failed or cancelled video again. A finished one's slides are replaced, including any choices made about them.
@@ -984,6 +1002,24 @@ Replace your changed keyboard shortcuts: action name to binding, such as "search
 | Field | Type | Required | Limits | Description |
 |---|---|---|---|---|
 | `shortcuts` | map of string | yes |  | Action name to binding, such as "search": "Mod+K". Mod is Cmd on a Mac and Ctrl elsewhere. Only changed shortcuts are listed; an empty binding switches that key off. Replaces the whole set; {} puts every key back to its default. |
+
+## set_slide_time
+
+Make the slide show the frame at sec (seconds into the video, snapped to a whole frame), or with sec null, the frame detection chose. Its image and thumbnail change, and decks made before are cleared.
+
+|  |  |
+|---|---|
+| Route | [`POST /api/jobs/{job_id}/slides/{n}/time`](api.md#post-apijobsjob_idslidesntime) |
+| Read only | no |
+| Destructive | no |
+
+**Arguments**
+
+| Field | Type | Required | Limits | Description |
+|---|---|---|---|---|
+| `job_id` | integer | yes | at least 1 | The job's id, from list_jobs. |
+| `n` | integer | yes | at least 0 | The slide's number, from get_job. |
+| `sec` | number or null | no |  | Seconds into the video, or null for the frame detection chose. |
 
 ## set_slides_excluded
 
@@ -1094,6 +1130,7 @@ Routes an API key may call that have no tool, and why.
 | [`GET /api/jobs/{job_id}/download/pdf`](api.md#get-apijobsjob_iddownloadpdf) | Used by the page; an agent works through the tools for listing, queueing and converting videos. |
 | [`GET /api/jobs/{job_id}/download/pptx`](api.md#get-apijobsjob_iddownloadpptx) | Used by the page; an agent works through the tools for listing, queueing and converting videos. |
 | [`GET /api/jobs/{job_id}/frames/{n}`](api.md#get-apijobsjob_idframesn) | Used by the page; an agent works through the tools for listing, queueing and converting videos. |
+| [`GET /api/jobs/{job_id}/peek`](api.md#get-apijobsjob_idpeek) | Used by the page; an agent works through the tools for listing, queueing and converting videos. |
 | [`GET /api/jobs/{job_id}/slides/{n}`](api.md#get-apijobsjob_idslidesn) | Used by the page; an agent works through the tools for listing, queueing and converting videos. |
 | [`GET /api/jobs/{job_id}/thumbs/{n}`](api.md#get-apijobsjob_idthumbsn) | Used by the page; an agent works through the tools for listing, queueing and converting videos. |
 | [`GET /api/mcp.json`](api.md#get-apimcpjson) | The MCP reference itself; tools/list gives the same list. |

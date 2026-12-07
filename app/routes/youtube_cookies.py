@@ -1,5 +1,5 @@
-"""A user's YouTube sign-in (their youtube.com cookies), so their downloads
-run signed in. See app/models/youtube_cookies.py.
+"""A user's YouTube cookies (from a signed-in youtube.com session), so their
+downloads run signed in. See app/models/youtube_cookies.py.
 
     GET  /api/youtube/cookies          what is saved (never the cookies)
     POST /api/youtube/cookies          {cookies: "<cookies.txt>"} -- replace
@@ -60,7 +60,7 @@ async def _checked(request: Request) -> dict[str, Any] | JSONResponse:
     return body
 
 
-@route("GET /api/youtube/cookies", summary="YouTube sign-in status", tag=TAG, mcp_http=PAGE_ONLY)
+@route("GET /api/youtube/cookies", summary="YouTube cookies status", tag=TAG, mcp_http=PAGE_ONLY)
 async def status(request: Request) -> dict[str, Any]:
     return JSONResponse(await _status(request))
 
@@ -68,14 +68,15 @@ async def status(request: Request) -> dict[str, Any]:
 @route("POST /api/youtube/cookies", summary="Save YouTube cookies", tag=TAG, access=SESSION_ONLY, raw_body=RAW,
        errors=(400, 404))
 async def save(request: Request) -> dict[str, Any]:
-    """{cookies: the text of a cookies.txt}. Only the YouTube and Google
-    cookies in it are kept."""
+    """{cookies: text}: a Netscape cookies.txt, a JSON export (Cookie-Editor,
+    EditThisCookie) or a Cookie header. Only the YouTube and Google cookies
+    in it are kept."""
     body = await _checked(request)
     if isinstance(body, JSONResponse):
         return body
     raw = body.get("cookies")
     if not isinstance(raw, str) or len(raw) > COOKIES_MAX_CHARS:
-        return bad_request("cookies must be the text of a cookies.txt file", "cookies")
+        return bad_request("cookies must be text: a cookies.txt, a JSON export or a Cookie header", "cookies")
     try:
         text, count, expires_at = await run(youtube_cookies.parse_text, raw)
     except youtube_cookies.CookiesError as failure:

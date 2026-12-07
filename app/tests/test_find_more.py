@@ -230,6 +230,30 @@ class CookieTests(unittest.TestCase):
             with self.assertRaises(youtube_cookies.CookiesError):
                 youtube_cookies.parse_text(bad)
 
+    def test_pasted_cookies_txt_with_spaces_for_tabs(self) -> None:
+        line = cookie_line(".youtube.com", "SAPISID").replace("\t", "    ")
+        _, count, _ = youtube_cookies.parse_text("  \n" + line + "\n")
+        self.assertEqual(count, 1)
+
+    def test_json_export(self) -> None:
+        exported = ('[{"domain": ".youtube.com", "name": "SAPISID", "value": "a", "path": "/", "secure": true,'
+                    ' "expirationDate": 4102444800.5}, {"domain": ".example.com", "name": "x", "value": "y"},'
+                    ' {"domain": ".google.com", "name": "SID", "value": "b", "session": true}]')
+        kept, count, expires_at = youtube_cookies.parse_text(exported)
+        self.assertEqual(count, 2)
+        self.assertNotIn("example.com", kept)
+        self.assertEqual(expires_at.year, 2100)
+        with self.assertRaises(youtube_cookies.CookiesError):
+            youtube_cookies.parse_text("[not json")
+
+    def test_cookie_header(self) -> None:
+        kept, count, expires_at = youtube_cookies.parse_text("cookie: PREF=f6=4; SAPISID=abc/def; SID=g=h")
+        self.assertEqual(count, 3)
+        self.assertIn(".youtube.com\tTRUE\t/\tTRUE\t\tSID\tg=h", kept)
+        self.assertIsNone(expires_at)
+        with self.assertRaisesRegex(youtube_cookies.CookiesError, "signed in"):
+            youtube_cookies.parse_text("PREF=1; VISITOR_INFO1_LIVE=2")
+
     def test_header_is_optional(self) -> None:
         _, count, _ = youtube_cookies.parse_text(cookie_line(".youtube.com", "SAPISID"))
         self.assertEqual(count, 1)

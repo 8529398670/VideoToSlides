@@ -99,8 +99,17 @@ class Job:
     width: int | None = None
     height: int | None = None
     duration_sec: float | None = None
+    # Frames per second of the video the slides were captured from, for
+    # stepping a slide's time one frame at a time. None for jobs from
+    # before it was kept.
+    fps: float | None = None
     counts: dict[str, int] = field(default_factory=dict)
-    # [{n, file, start_sec, captured_sec, energy, build_step, excluded}]
+    # [{n, file, start_sec, captured_sec, energy, build_step, excluded,
+    #   auto_excluded, auto_captured_sec?, v?}]
+    # auto_excluded is the choice detection made, so Review can put every
+    # slide back to it. auto_captured_sec is the detected time, kept once
+    # the slide is moved to another frame; v counts those moves, and image
+    # URLs carry it.
     slides: list[dict[str, Any]] = field(default_factory=list)
     # {"pptx" | "pdf": {"status", "error", "at"}, "gslides": {"status", "error", "url", "at"}}
     exports: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -200,6 +209,7 @@ class Job:
             "width": self.width,
             "height": self.height,
             "duration_sec": self.duration_sec,
+            "fps": self.fps,
             "counts": self.counts,
             "slide_count": len(self.slides),
             "included_count": len(self.included_slides),
@@ -224,11 +234,20 @@ class Job:
                     "start_sec": slide["start_sec"],
                     "captured_sec": slide["captured_sec"],
                     "excluded": slide.get("excluded", False),
+                    "auto_excluded": auto_excluded(slide),
                     "build_step": slide.get("build_step", False),
+                    "auto_captured_sec": slide.get("auto_captured_sec", slide["captured_sec"]),
+                    "v": slide.get("v", 0),
                 }
                 for slide in self.slides
             ]
         return payload
+
+
+def auto_excluded(slide: dict[str, Any]) -> bool:
+    """The choice detection made for a slide. Slides from before it was
+    kept fall back to the rule detection uses: build steps are left out."""
+    return bool(slide.get("auto_excluded", slide.get("build_step")))
 
 
 def clean_title(value: str) -> str:
@@ -481,7 +500,8 @@ def set_playlist(store: Store, job_id: int, playlist: dict[str, Any] | None) -> 
 
 
 def finish_job(store: Store, job_id: int, width: int, height: int, duration_sec: float,
-               counts: dict[str, int], slides: list[dict[str, Any]], crop: dict[str, Any] | None = None) -> bool:
+               counts: dict[str, int], slides: list[dict[str, Any]], crop: dict[str, Any] | None = None,
+               fps: float | None = None) -> bool:
     def mutate(record: Record) -> bool:
         if record["status"] not in RUNNING_STATUSES:
             return False
@@ -490,8 +510,10 @@ def finish_job(store: Store, job_id: int, width: int, height: int, duration_sec:
             duration_sec=round(duration_sec, 2), counts=counts,
             # Build steps start out excluded: the completed slide after them
             # holds everything they show. One click in review brings any back.
-            slides=[dict(slide, excluded=bool(slide.get("build_step"))) for slide in slides],
+            slides=[dict(slide, excluded=bool(slide.get("build_step")), auto_excluded=bool(slide.get("build_step")))
+                    for slide in slides],
             exports={}, finished_at=to_iso(utc_now()), crop=crop, reuse_scan=False,
+            fps=round(fps, 4) if fps else None,
         )
         return True
 
@@ -605,6 +627,7 @@ def set_build_steps(store: Store, job_id: int, flags: list[bool], start_secs: li
             was = bool(slide.get("build_step"))
             slide["build_step"] = flag
             slide["start_sec"] = start
+            slide["auto_excluded"] = flag
             if flag:
                 slide["excluded"] = True
             elif was:
@@ -633,6 +656,56 @@ def set_slides_excluded(store: Store, job_id: int, numbers: list[int], excluded:
             if slide["n"] in wanted:
                 slide["excluded"] = bool(excluded)
         return True
+
+    return _update(store, job_id, mutate)
+
+
+def reset_slides_excluded(store: Store, job_id: int) -> Job | None:
+    """Put every slide back to the choice detection made. None if the job
+    is not ready."""
+
+    def mutate(record: Record) -> bool:
+        if record["status"] != STATUS_READY:
+            return False
+        for slide in record["slides"]:
+            slide["excluded"] = auto_excluded(slide)
+        return True
+
+    return _update(store, job_id, mutate)
+
+
+def set_fps(store: Store, job_id: int, fps: float) -> None:
+    """Record a frame rate learned after the job finished (older jobs)."""
+
+    def mutate(record: Record) -> bool:
+        if record.get("fps"):
+            return False
+        record["fps"] = round(fps, 4)
+        return True
+
+    _update(store, job_id, mutate)
+
+
+def set_slide_time(store: Store, job_id: int, n: int, captured_sec: float) -> Job | None:
+    """Record that slide n now shows the frame at captured_sec (its image
+    files were already rewritten). The detected time is kept the first
+    time, and v moves on so the browser fetches the new image. Decks made
+    before show the old frame, so their states are cleared. None if the job
+    is not ready, a deck is being made, or there is no such slide."""
+
+    def mutate(record: Record) -> bool:
+        if record["status"] != STATUS_READY or exporting(record):
+            return False
+        for slide in record["slides"]:
+            if slide["n"] == n:
+                slide.setdefault("auto_captured_sec", slide["captured_sec"])
+                slide["captured_sec"] = round(float(captured_sec), 3)
+                if abs(slide["captured_sec"] - slide["auto_captured_sec"]) < 0.0005:
+                    slide.pop("auto_captured_sec")
+                slide["v"] = int(slide.get("v", 0)) + 1
+                record["exports"] = {}
+                return True
+        return False
 
     return _update(store, job_id, mutate)
 

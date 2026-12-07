@@ -2,10 +2,11 @@
 
 YouTube refuses or degrades many anonymous downloads ("sign in to confirm
 you're not a bot", age-restricted videos, members-only videos). A user can
-give the server the cookies of a signed-in youtube.com session -- a
-Netscape-format cookies.txt, or (on a server running on the user's own
-computer) read straight from a browser there -- and their jobs then download
-with them.
+give the server the cookies of a signed-in youtube.com session -- uploaded or
+pasted as a Netscape-format cookies.txt, a JSON export (Cookie-Editor,
+EditThisCookie) or a Cookie request header copied from the browser's
+developer tools, or (on a server running on the user's own computer) read
+straight from a browser there -- and their jobs then download with them.
 
 Like a Google refresh token, the cookies are a credential: kept in the
 user's own record (encrypted at rest like every record), used only for that
@@ -16,6 +17,7 @@ export dragged along is dropped before anything is stored.
 from __future__ import annotations
 
 import http.cookiejar
+import json
 import os
 import tempfile
 import time
@@ -116,13 +118,83 @@ def filter_jar(jar: http.cookiejar.CookieJar) -> tuple[str, int, datetime | None
     return text, len(kept), expires_at
 
 
+def _cookie(domain: str, name: str, value: str, path: str = "/", secure: bool = True,
+            expires: int | None = None) -> http.cookiejar.Cookie:
+    return http.cookiejar.Cookie(
+        version=0, name=name, value=value, port=None, port_specified=False, domain=domain,
+        domain_specified=True, domain_initial_dot=domain.startswith("."), path=path or "/", path_specified=True,
+        secure=secure, expires=expires, discard=expires is None, comment=None, comment_url=None, rest={})
+
+
+def _from_json(text: str) -> http.cookiejar.CookieJar:
+    """A JSON export: a list of {domain, name, value, path, secure,
+    expirationDate} objects, or an object holding one under "cookies"."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        raise CookiesError("that looks like JSON but doesn't parse") from None
+    if isinstance(data, dict):
+        data = data.get("cookies")
+    if not isinstance(data, list):
+        raise CookiesError("that JSON isn't a list of cookies")
+    jar = http.cookiejar.CookieJar()
+    for item in data:
+        if not isinstance(item, dict) or not isinstance(item.get("name"), str) or not isinstance(item.get("domain"), str):
+            continue
+        expires = item.get("expirationDate", item.get("expires"))
+        usable = isinstance(expires, (int, float)) and not isinstance(expires, bool) and expires > 0
+        jar.set_cookie(_cookie(item["domain"], item["name"], str(item.get("value", "")), str(item.get("path") or "/"),
+                               bool(item.get("secure", True)), int(expires) if usable else None))
+    return jar
+
+
+def _from_header(text: str) -> http.cookiejar.CookieJar:
+    """A Cookie request header ("a=1; b=2"), as the browser's developer tools
+    copy it from a youtube.com request. It carries no domains or expiry, so
+    every cookie is taken as a .youtube.com session cookie."""
+    line = " ".join(text.split())
+    if line.lower().startswith("cookie:"):
+        line = line[len("cookie:"):]
+    jar = http.cookiejar.CookieJar()
+    for part in line.split(";"):
+        name, equals, value = part.strip().partition("=")
+        if equals and name and " " not in name:
+            jar.set_cookie(_cookie(".youtube.com", name, value.strip()))
+    return jar
+
+
+def _looks_like_header(text: str) -> bool:
+    """No line has a cookies.txt's seven fields, but there is a name=value."""
+    return "\t" not in text and "=" in text and not any(
+        len(line.split()) >= 7 for line in text.splitlines() if line.strip() and not line.startswith("#"))
+
+
+def _tabbed(text: str) -> str:
+    """Pasting can turn a cookies.txt's tabs into spaces; put them back on
+    lines that have none, where the seven fields are still clear."""
+    lines = []
+    for line in text.splitlines():
+        if line.strip() and not line.startswith("#") and "\t" not in line:
+            fields = line.split(None, 6)
+            if len(fields) == 7:
+                line = "\t".join(fields)
+        lines.append(line)
+    return "\n".join(lines) + "\n"
+
+
 def parse_text(raw: str) -> tuple[str, int, datetime | None]:
-    """Check an uploaded cookies.txt and keep only what matters. See filter_jar."""
+    """Check uploaded or pasted cookies and keep only what matters: a
+    Netscape cookies.txt, a JSON export, or a Cookie header. See filter_jar."""
     if not isinstance(raw, str) or not raw.strip():
-        raise CookiesError("the cookies file is empty")
+        raise CookiesError("the cookies are empty")
     if len(raw.encode("utf-8")) > MAX_BYTES:
-        raise CookiesError("that file is too big to be a cookies.txt")
-    text = raw.lstrip("﻿")
+        raise CookiesError("that's too big to be YouTube's cookies")
+    text = raw.lstrip("\ufeff").strip()
+    if text[0] in "[{":
+        return filter_jar(_from_json(text))
+    if _looks_like_header(text):
+        return filter_jar(_from_header(text))
+    text = _tabbed(text)
     # MozillaCookieJar insists on the magic first line; some exporters omit it.
     if not text.startswith("# Netscape HTTP Cookie File") and not text.startswith("# HTTP Cookie File"):
         text = HEADER + text
@@ -138,7 +210,7 @@ def parse_text(raw: str) -> tuple[str, int, datetime | None]:
                 warnings.simplefilter("ignore")
                 jar.load(path, ignore_discard=True, ignore_expires=True)
         except (http.cookiejar.LoadError, OSError, ValueError):
-            raise CookiesError("that isn't a cookies.txt file (Netscape format)") from None
+            raise CookiesError("that isn't cookies.txt text, a JSON export or a Cookie header") from None
     finally:
         os.unlink(path)
     return filter_jar(jar)

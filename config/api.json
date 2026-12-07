@@ -8401,6 +8401,76 @@
         "x-mcp-http": "Used by the page; an agent works through the tools for listing, queueing and converting videos."
       }
     },
+    "/api/jobs/{job_id}/peek": {
+      "get": {
+        "operationId": "get_api_jobs_job_id_peek",
+        "parameters": [
+          {
+            "description": "The job's id, from list_jobs.",
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Seconds into the video.",
+            "in": "query",
+            "name": "t",
+            "schema": {
+              "maximum": 604800,
+              "minimum": 0,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "A frame of the video at any moment",
+        "tags": [
+          "Videos"
+        ],
+        "x-mcp-http": "Used by the page; an agent works through the tools for listing, queueing and converting videos."
+      }
+    },
     "/api/jobs/{job_id}/redetect": {
       "post": {
         "description": "Run a finished video again with another detection level -- use it when too few (or too many) slides were found. It reuses the saved scan, so it is much quicker than a full run. The slides are replaced, including any choices made about them; the crop is kept.",
@@ -8762,6 +8832,98 @@
         ]
       }
     },
+    "/api/jobs/{job_id}/slides/reset": {
+      "post": {
+        "description": "Every slide goes back in or out of the deck as detection first chose: build steps out, the rest in.",
+        "operationId": "post_api_jobs_job_id_slides_reset",
+        "parameters": [
+          {
+            "description": "The job's id, from list_jobs.",
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "csrf_token": {
+                    "description": "From GET /api/me. Browser sessions only.",
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "included_count": {
+                      "type": "integer"
+                    },
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "included_count",
+                    "ok"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "Put the slide choice back to what was detected",
+        "tags": [
+          "Videos"
+        ]
+      }
+    },
     "/api/jobs/{job_id}/slides/{n}": {
       "get": {
         "operationId": "get_api_jobs_job_id_slides_n",
@@ -8904,6 +9066,127 @@
           "Videos"
         ],
         "x-mcp-http": "Used by the page; an agent works through the tools for listing, queueing and converting videos."
+      }
+    },
+    "/api/jobs/{job_id}/slides/{n}/time": {
+      "post": {
+        "description": "Make the slide show the frame at sec (seconds into the video, snapped to a whole frame), or with sec null, the frame detection chose. Its image and thumbnail change, and decks made before are cleared.",
+        "operationId": "post_api_jobs_job_id_slides_n_time",
+        "parameters": [
+          {
+            "description": "The job's id, from list_jobs.",
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The slide's number, from get_job.",
+            "in": "path",
+            "name": "n",
+            "required": true,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "csrf_token": {
+                    "description": "From GET /api/me. Browser sessions only.",
+                    "type": "string"
+                  },
+                  "sec": {
+                    "description": "Seconds into the video, or null for the frame detection chose.",
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "auto_captured_sec": {
+                      "type": "number"
+                    },
+                    "captured_sec": {
+                      "type": "number"
+                    },
+                    "n": {
+                      "type": "integer"
+                    },
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "v": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "auto_captured_sec",
+                    "captured_sec",
+                    "n",
+                    "ok",
+                    "v"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "Move a slide to another moment of the video",
+        "tags": [
+          "Videos"
+        ]
       }
     },
     "/api/jobs/{job_id}/thumbs/{n}": {
@@ -12196,7 +12479,7 @@
             "apiKey": []
           }
         ],
-        "summary": "YouTube sign-in status",
+        "summary": "YouTube cookies status",
         "tags": [
           "Videos"
         ],

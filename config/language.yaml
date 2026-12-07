@@ -23,7 +23,7 @@ nav:
   close: "Close"
   convert: "Videos"
   google: "Google Slides"
-  youtube_sign_in: "YouTube sign-in"
+  youtube_sign_in: "YouTube cookies"
   skip: "Skip to content"
   # What a screen reader calls the two sets of links.
   top_label: "Top bar"
@@ -120,6 +120,8 @@ fresh:
 # is nothing left to undo or redo; it is empty, so that toast is off. Empty
 # button keys drop the button and keep the toast.
 undo:
+  slides_reset: "reset to detected"
+  slide_time: "slide moved"
   undone: "Undone:"
   redone: "Redone:"
   nothing: ""
@@ -852,6 +854,7 @@ jobs:
   empty: "Nothing here yet. Add a video above and its slides will appear here."
   source_upload: "Uploaded"
   source_youtube: "YouTube"
+  source_link_title: "Open the video on YouTube"
   status_queued: "Waiting in line"
   status_fetching: "Downloading ahead"
   status_downloaded: "Downloaded — waiting its turn"
@@ -1003,6 +1006,12 @@ review:
   # {width} x {height} pixels of the cropped slide.
   crop_size: "{width} × {height} px"
   caption: "#{n} · {time}"
+  # A slide moved to another frame: {time} is the moment it now shows.
+  caption_moved: "#{n} · {time} (moved)"
+  reset_button: "Reset to detected"
+  # {count} slides are now in the deck.
+  saved_reset: "Saved: back to the detected choice, {count} slide(s) in the deck. Ctrl+Z undoes it."
+  open_at_time: "Open on YouTube here"
   toggle_label: "Select slide {n}"
   excluded_badge: "Excluded"
   build_badge: "Build step"
@@ -1013,6 +1022,28 @@ review:
   next_button: "Next →"
   exclude_button: "Exclude"
   include_button: "Include"
+
+retime:
+  open_button: "Adjust time"
+  back_5s: "−5 s"
+  back_1s: "−1 s"
+  back_frame: "−1 frame"
+  forward_frame: "+1 frame"
+  forward_1s: "+1 s"
+  forward_5s: "+5 s"
+  # {time} is the moment to the millisecond, {frame} its frame number and
+  # {offset} how many frames from where the slide was.
+  time: "{time} · frame {frame} ({offset})"
+  slider_label: "Moment of the video"
+  use_button: "Use this frame"
+  restore_button: "Back to detected time"
+  cancel_button: "Cancel"
+  saving: "Capturing the frame…"
+  preview_failed: "That frame could not be shown."
+  # {n} is the slide number, {time} its new moment.
+  saved: "Saved: slide #{n} now shows {time}."
+  saved_restore: "Saved: slide #{n} is back at {time}, as detected."
+  hint: "← / → step one frame, Shift+← / → one second. Drag the slider to move up to 30 s either way. Enter keeps the frame shown, Escape leaves the slide as it was."
 
 find_more:
   open_button: "Find more slides"
@@ -1058,13 +1089,13 @@ find_more:
   cancel_button: "Cancel"
 
 youtube_sign_in:
-  heading: "YouTube sign-in"
+  heading: "YouTube cookies"
   description: "YouTube refuses some downloads unless you're signed in (“confirm you're not a bot”, age-restricted and members-only videos). Give this app the cookies of a signed-in youtube.com session and your downloads use them. They're only used for your own videos and are never shown again."
-  not_saved: "No YouTube sign-in saved. Downloads run signed out."
+  not_saved: "No YouTube cookies saved. Downloads run signed out."
   # {count} cookies, {source} where they came from, {saved} and {expires} are dates.
   saved: "Signed in with {count} cookies {source}, saved {saved}. They expire around {expires}."
   saved_no_expiry: "Signed in with {count} cookies {source}, saved {saved}."
-  source_upload: "from a cookies.txt file"
+  source_upload: "uploaded or pasted"
   # {browser} is the browser's name.
   source_browser: "from {browser}"
   stale: "YouTube recently refused a download as signed out, so these cookies have probably expired. Save fresh ones."
@@ -1072,8 +1103,12 @@ youtube_sign_in:
   replace_button: "Replace with a new cookies.txt"
   drop_hint: "…or drop a cookies.txt file here."
   remove_button: "Remove"
-  remove_confirm: "Remove your YouTube sign-in? Downloads go back to running signed out."
-  too_big: "That file is too big to be a cookies.txt."
+  remove_confirm: "Remove your YouTube cookies? Downloads go back to running signed out."
+  too_big: "That's too big to be YouTube's cookies."
+  paste_label: "Or paste them"
+  paste_placeholder: "# Netscape HTTP Cookie File…   or   [{\"domain\": \".youtube.com\", …}]   or   SAPISID=…; SID=…"
+  paste_hint: "The text of a cookies.txt, a JSON export (Cookie-Editor, EditThisCookie), or the Cookie header of a youtube.com request copied from your browser's developer tools. Only the YouTube and Google cookies are kept, and the box is cleared once they're saved."
+  paste_button: "Save cookies"
   saved_notice: "Saved. Your next YouTube downloads will be signed in."
   importing: "Reading the browser's cookies… macOS may ask for permission."
   import_heading: "Import from a browser on this computer"
@@ -1091,7 +1126,7 @@ youtube_sign_in:
   howto_heading: "How to get a cookies.txt"
   howto_1: "Install a cookies.txt exporter in your browser, such as “Get cookies.txt LOCALLY” (Chrome) or “cookies.txt” (Firefox)."
   howto_2: "Sign in on youtube.com, then use the exporter on that tab to save cookies.txt."
-  howto_3: "Upload that file here. Only the YouTube and Google cookies in it are kept."
+  howto_3: "Upload that file here, or open it and paste its text. Only the YouTube and Google cookies in it are kept."
   howto_note: "Tip: use a spare Google account. YouTube can flag accounts that are used for downloading. Signing out of youtube.com in that browser ends the session these cookies belong to."
 
 google:

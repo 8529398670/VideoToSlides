@@ -20,7 +20,7 @@ from app.core.db import Store
 from app.core.logs import KIND_ADMIN
 from app.core.security import actor_from, check_csrf
 from app.google import oauth
-from app.jobs import crops, detection, exports, files
+from app.jobs import crops, detection, exports, files, retime
 from app.models import RestoreError, combined, jobs
 from app.pipeline import crop, levels
 from app.routes.helpers import (
@@ -39,6 +39,10 @@ from app.routes.helpers import (
     Refused,
 )
 from app.routes.logs import audit
+
+
+# Longer than any video a job can hold; sec past the end is refused later.
+MAX_SLIDE_SEC = 7 * 24 * 3600
 
 
 class JobList(Reply):
@@ -69,7 +73,9 @@ def own_job(request: Request, job_id: int) -> jobs.Job:
     mcp="get_job", read_only=True,
 )
 def get_job(request: Request, body: JobPath) -> dict[str, Any]:
-    return own_job(request, body.job_id).to_public(with_slides=True)
+    job = own_job(request, body.job_id)
+    # Where frames for moving a slide come from: "local", "stream", or None.
+    return {**job.to_public(with_slides=True), "retime": retime.availability(get_config(request), job)}
 
 async def _checked_body(request: Request) -> dict | None:
     """The JSON body, or None when it is malformed or its csrf token is wrong."""
@@ -273,6 +279,56 @@ def set_slides_excluded(request: Request, body: SlidesExcluded) -> IncludedCount
     if updated is None:
         raise Refused(404, "no such slide")
     return IncludedCount(ok=True, included_count=len(updated.included_slides))
+
+@route(
+    "POST /api/jobs/{job_id}/slides/reset", summary="Put the slide choice back to what was detected", tag=TAG,
+    errors=(404, 409),
+    description="Every slide goes back in or out of the deck as detection first chose: build steps out, the rest in.",
+    mcp="reset_slide_selection",
+)
+def reset_slide_selection(request: Request, body: JobPath) -> IncludedCount:
+    job = own_job(request, body.job_id)
+    updated = jobs.reset_slides_excluded(get_store(request), job.id)
+    if updated is None:
+        raise Refused(409, "only a finished job's slides can be chosen")
+    return IncludedCount(ok=True, included_count=len(updated.included_slides))
+
+
+class SlideTime(SlidePath):
+    sec: Annotated[float | None, Meta(description="Seconds into the video, or null for the frame detection chose.")] = None
+
+
+class SlideTimeReply(Reply):
+    ok: bool
+    n: int
+    captured_sec: float
+    auto_captured_sec: float
+    v: int
+
+
+@route(
+    "POST /api/jobs/{job_id}/slides/{n}/time", summary="Move a slide to another moment of the video", tag=TAG,
+    errors=(400, 404, 409),
+    description=(
+        "Make the slide show the frame at sec (seconds into the video, snapped to a whole frame), or with sec null, "
+        "the frame detection chose. Its image and thumbnail change, and decks made before are cleared."
+    ),
+    mcp="set_slide_time",
+)
+def set_slide_time(request: Request, body: SlideTime) -> SlideTimeReply:
+    job = own_job(request, body.job_id)
+    if body.sec is not None and not 0 <= body.sec <= MAX_SLIDE_SEC:
+        raise Refused(400, "sec must be a time within the video")
+    try:
+        updated = retime.move(get_config(request), get_store(request), job.id, body.n, body.sec)
+    except KeyError:
+        raise Refused(404, "no such slide") from None
+    except retime.RetimeError as failure:
+        raise Refused(409, str(failure)) from None
+    slide = next(slide for slide in updated.slides if slide["n"] == body.n)
+    return SlideTimeReply(ok=True, n=body.n, captured_sec=slide["captured_sec"],
+                          auto_captured_sec=slide.get("auto_captured_sec", slide["captured_sec"]), v=slide.get("v", 0))
+
 
 @route("POST /api/jobs/{job_id}/crop/detect", summary="Find the slide area", tag=TAG, raw_body=RAW, errors=(404,), mcp_http=PAGE_ONLY)
 async def detect_crop(request: Request, body: JobPath) -> dict[str, Any]:

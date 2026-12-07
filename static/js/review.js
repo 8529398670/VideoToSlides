@@ -14,8 +14,14 @@
 // so a crop drawn or detected but not applied yet previews on every slide at
 // once. Applying it re-cuts the slide images on the server.
 //
-// Exclusions and the crop are saved on the server, so closing this and
-// exporting later still honours them.
+// "Reset to detected" puts every slide back in or out of the deck as
+// detection chose (Ctrl+Z undoes it), for when a click went astray.
+//
+// Adjust time (in the full-size view, see Retime below) moves one slide to
+// another frame of the video.
+//
+// Exclusions, moved slides and the crop are saved on the server, so closing
+// this and exporting later still honours them.
 const Review = {
   job: null,
   index: 0,
@@ -65,6 +71,7 @@ const Review = {
     Dom.get( "review-keep-only" ).addEventListener( "click" , function () { Review.keepOnlySelected(); } );
     Dom.get( "review-select-all" ).addEventListener( "click" , function () { Review.selectAll(); } );
     Dom.get( "review-select-none" ).addEventListener( "click" , function () { Review.selectNone(); } );
+    Dom.get( "review-reset" ).addEventListener( "click" , function () { Review.resetSelection(); } );
 
     Dom.get( "review-crop-draw" ).addEventListener( "click" , function () { Review.drawCrop(); } );
     Dom.get( "review-crop-detect" ).addEventListener( "click" , function () { Review.detectCrop(); } );
@@ -77,7 +84,9 @@ const Review = {
     Dom.get( "lightbox-prev" ).addEventListener( "click" , function () { Review.step( -1 ); } );
     Dom.get( "lightbox-next" ).addEventListener( "click" , function () { Review.step( 1 ); } );
     Dom.get( "lightbox-toggle" ).addEventListener( "click" , function () { Review.toggle( Review.index ); } );
+    Dom.get( "lightbox-retime" ).addEventListener( "click" , function () { Retime.start( Review.index ); } );
     lightbox.addEventListener( "keydown" , function ( event ) {
+      if ( Retime.active ) { Retime.key( event ); return; }
       if ( event.key === "ArrowLeft" ) { event.preventDefault(); Review.step( -1 ); }
       if ( event.key === "ArrowRight" ) { event.preventDefault(); Review.step( 1 ); }
       if ( event.key === "x" || event.key === "X" ) {
@@ -88,10 +97,18 @@ const Review = {
     } );
     // Clicking the dark backdrop (the dialog itself, not its contents) closes it.
     lightbox.addEventListener( "click" , function ( event ) {
-      if ( event.target === lightbox ) lightbox.close();
+      if ( event.target === lightbox && !Retime.active ) lightbox.close();
     } );
+    // Escape while re-timing leaves the slide as it was, not the view.
+    lightbox.addEventListener( "cancel" , function ( event ) {
+      if ( !Retime.active ) return;
+      event.preventDefault();
+      Retime.stop();
+    } );
+    lightbox.addEventListener( "close" , function () { Retime.stop(); } );
 
     CropEditor.init();
+    Retime.init();
   },
 
   async open( jobId ) {
@@ -109,6 +126,11 @@ const Review = {
     this.note = "";
     this.say( "" );
     Dom.text( Dom.get( "review-title" ) , job.title );
+    const source = Dom.get( "review-source" );
+    const sourceUrl = Api.sourceUrl( job );
+    source.href = sourceUrl || "#";
+    Dom.text( source , sourceUrl );
+    Dom.show( source , Boolean( sourceUrl ) );
     const level = ( job.detect && job.detect.level ) || "default";
     Dom.text( Dom.get( "review-detect-status" ) , I18n.format( "review.detect_status" , {
       level: I18n.get( "find_more.level_" + level ) } ) );
@@ -125,9 +147,23 @@ const Review = {
     job.included_count = included;
     Dom.text( Dom.get( "review-count" ) , I18n.format( "review.count" , { included: included , total: job.slides.length } ) );
     Dom.get( "review-convert" ).disabled = included === 0 || this.busy;
+    Dom.get( "review-reset" ).disabled = !this.changedFromDetected();
+  },
+
+  // Whether any slide is in or out of the deck other than detection chose.
+  changedFromDetected() {
+    return this.job.slides.some( function ( slide ) { return slide.excluded !== slide.auto_excluded; } );
+  },
+
+  // A moved slide shows the moment it now captures.
+  moved( slide ) {
+    return Math.abs( slide.captured_sec - slide.auto_captured_sec ) > 0.0005;
   },
 
   caption( slide ) {
+    if ( this.moved( slide ) ) {
+      return I18n.format( "review.caption_moved" , { n: slide.n , time: Retime.label( slide.captured_sec ) } );
+    }
     return I18n.format( "review.caption" , { n: slide.n , time: I18n.clock( slide.start_sec ) } );
   },
 
@@ -304,6 +340,46 @@ const Review = {
     }
   },
 
+  // Every slide back to detection's choice. Ctrl+Z puts the choice made
+  // by hand back.
+  async resetSelection() {
+    // No question first: like every choice here it saves at once, and
+    // Ctrl+Z takes it back.
+    if ( !this.changedFromDetected() ) return;
+    const jobId = this.job.id;
+    const slides = this.job.slides;
+    const out = slides.filter( function ( slide ) { return slide.excluded; } ).map( function ( slide ) { return slide.n; } );
+    const kept = slides.filter( function ( slide ) { return !slide.excluded; } ).map( function ( slide ) { return slide.n; } );
+    const detected = function () {
+      if ( !Review.job || Review.job.id !== jobId || !Dom.get( "review-dialog" ).open ) return;
+      Review.job.slides.forEach( function ( slide , index ) {
+        slide.excluded = slide.auto_excluded;
+        Review.paint( index );
+      } );
+    };
+    try {
+      const saved = await Api.resetSlides( jobId );
+      detected();
+      this.say( I18n.format( "review.saved_reset" , { count: saved.included_count } ) );
+    } catch ( error ) {
+      this.say( I18n.format( "review.save_failed" , { error: error.message } ) , true );
+      return;
+    }
+    Undo.record( {
+      label: I18n.get( "undo.slides_reset" ),
+      undo: async function () {
+        if ( out.length ) await Api.setSlidesExcluded( jobId , out , true );
+        if ( kept.length ) await Api.setSlidesExcluded( jobId , kept , false );
+        Review.showExcluded( jobId , out , true );
+        Review.showExcluded( jobId , kept , false );
+      },
+      redo: async function () {
+        await Api.resetSlides( jobId );
+        detected();
+      },
+    } );
+  },
+
   // The deck becomes exactly the selection.
   async keepOnlySelected() {
     if ( this.selected.size === 0 ) return;
@@ -463,12 +539,220 @@ const Review = {
   },
 
   renderLarge() {
+    if ( Retime.active ) return;
     const slide = this.job.slides[ this.index ];
     const image = Dom.get( "lightbox-image" );
     image.src = Api.slideUrl( this.job , slide.n );
     image.classList.toggle( "is-excluded" , slide.excluded );
     Dom.text( Dom.get( "lightbox-caption" ) , this.caption( slide ) + ( slide.excluded ? " · " + this.badge( slide ) : "" ) );
     Dom.text( Dom.get( "lightbox-toggle" ) , I18n.get( slide.excluded ? "review.include_button" : "review.exclude_button" ) );
+    // Moving a slide needs its video: on the server, or on YouTube.
+    Dom.show( Dom.get( "lightbox-retime" ) , Boolean( this.job.retime ) );
+    const source = Dom.get( "lightbox-source" );
+    const at = Api.sourceUrl( this.job , slide.captured_sec );
+    source.href = at || "#";
+    Dom.show( source , Boolean( at ) );
+  },
+
+  // A slide now shows another frame: new image URLs everywhere it appears.
+  showMoved( jobId , n , saved ) {
+    if ( !this.job || this.job.id !== jobId ) return;
+    const index = this.job.slides.findIndex( function ( slide ) { return slide.n === n; } );
+    if ( index < 0 ) return;
+    const slide = this.job.slides[ index ];
+    slide.captured_sec = saved.captured_sec;
+    slide.auto_captured_sec = saved.auto_captured_sec;
+    slide.v = saved.v;
+    if ( slide._image ) slide._image.src = Api.thumbUrl( this.job , n );
+    if ( slide._tile ) Dom.text( slide._tile.querySelector( "figcaption .small" ) , this.caption( slide ) );
+    if ( Dom.get( "lightbox" ).open && index === this.index ) this.renderLarge();
+  },
+};
+
+// Re-timing one slide in the full-size view: the picture becomes a preview
+// of the video at the chosen moment, stepped a frame or a second at a time
+// (buttons, or the arrow keys with Shift for seconds) or dragged with a
+// slider of frames around the slide's moment. "Use this frame" makes the
+// slide that frame -- captured again at full resolution on the server --
+// and Ctrl+Z moves it back. Times are whole frames: frame k is at k / fps.
+const Retime = {
+  active: false,
+  index: 0,
+  fps: 30,
+  frame: 0,
+  start_frame: 0,
+  timer: null,
+  saving: false,
+  // Frames either side of the moment the slider covers.
+  SPAN_SEC: 30,
+  // How long a run of steps waits before asking for the frame.
+  PREVIEW_DELAY_MS: 120,
+
+  init() {
+    Dom.all( "[data-retime-step]" ).forEach( function ( button ) {
+      button.addEventListener( "click" , function () {
+        Retime.moveBy( Math.round( Number( button.dataset.retimeStep ) * Retime.fps ) );
+      } );
+    } );
+    Dom.all( "[data-retime-frames]" ).forEach( function ( button ) {
+      button.addEventListener( "click" , function () { Retime.moveBy( Number( button.dataset.retimeFrames ) ); } );
+    } );
+    Dom.get( "retime-slider" ).addEventListener( "input" , function ( event ) {
+      Retime.moveTo( Number( event.target.value ) , true );
+    } );
+    Dom.get( "retime-use" ).addEventListener( "click" , function () { Retime.save( false ); } );
+    Dom.get( "retime-restore" ).addEventListener( "click" , function () { Retime.save( true ); } );
+    Dom.get( "retime-cancel" ).addEventListener( "click" , function () { Retime.stop(); } );
+    const image = Dom.get( "lightbox-image" );
+    image.addEventListener( "load" , function () { image.classList.remove( "is-loading" ); } );
+    image.addEventListener( "error" , function () {
+      image.classList.remove( "is-loading" );
+      if ( Retime.active ) Retime.status( I18n.get( "retime.preview_failed" ) , true );
+    } );
+  },
+
+  // 1:02.345 -- the clock, to the millisecond.
+  label( sec ) {
+    const total = Math.max( 0 , Math.round( sec * 1000 ) );
+    return I18n.clock( Math.floor( total / 1000 ) ) + "." + String( total % 1000 ).padStart( 3 , "0" );
+  },
+
+  start( index ) {
+    const job = Review.job;
+    const slide = job.slides[ index ];
+    if ( !slide || !job.retime ) return;
+    this.active = true;
+    this.index = index;
+    this.fps = job.fps || 30;
+    this.frame = Math.round( slide.captured_sec * this.fps );
+    this.start_frame = this.frame;
+    Dom.show( Dom.get( "lightbox-bar" ) , false );
+    Dom.show( Dom.get( "retime-panel" ) , true );
+    Dom.get( "lightbox-image" ).classList.remove( "is-excluded" );
+    this.status( "" );
+    this.centre();
+    this.paint();
+    this.preview();
+    Dom.get( "retime-slider" ).focus();
+  },
+
+  stop() {
+    if ( !this.active ) return;
+    this.active = false;
+    clearTimeout( this.timer );
+    Dom.show( Dom.get( "retime-panel" ) , false );
+    Dom.show( Dom.get( "lightbox-bar" ) , true );
+    Dom.get( "lightbox-image" ).classList.remove( "is-loading" );
+    if ( Dom.get( "lightbox" ).open ) Review.renderLarge();
+  },
+
+  lastFrame() {
+    const duration = Review.job.duration_sec;
+    return duration ? Math.floor( duration * this.fps ) : Infinity;
+  },
+
+  // The slider spans SPAN_SEC either side of the frame; stepping past its
+  // end moves the span along.
+  centre() {
+    const slider = Dom.get( "retime-slider" );
+    const span = Math.round( this.SPAN_SEC * this.fps );
+    slider.min = String( Math.max( 0 , this.frame - span ) );
+    slider.max = String( Math.min( this.lastFrame() , this.frame + span ) );
+    slider.value = String( this.frame );
+  },
+
+  moveBy( frames ) { this.moveTo( this.frame + frames , false ); },
+
+  moveTo( frame , fromSlider ) {
+    const next = Math.max( 0 , Math.min( this.lastFrame() , Math.round( frame ) ) );
+    if ( next === this.frame ) return;
+    this.frame = next;
+    const slider = Dom.get( "retime-slider" );
+    if ( !fromSlider ) {
+      if ( next < Number( slider.min ) || next > Number( slider.max ) ) this.centre();
+      else slider.value = String( next );
+    }
+    this.status( "" );
+    this.paint();
+    clearTimeout( this.timer );
+    this.timer = setTimeout( function () { Retime.preview(); } , this.PREVIEW_DELAY_MS );
+  },
+
+  sec() { return this.frame / this.fps; },
+
+  paint() {
+    const slide = Review.job.slides[ this.index ];
+    const offset = this.frame - this.start_frame;
+    Dom.text( Dom.get( "retime-time" ) , I18n.format( "retime.time" , {
+      time: this.label( this.sec() ),
+      frame: this.frame,
+      offset: ( offset > 0 ? "+" : offset < 0 ? "−" : "±" ) + Math.abs( offset ),
+    } ) );
+    Dom.get( "retime-use" ).disabled = this.saving || offset === 0;
+    Dom.show( Dom.get( "retime-restore" ) , Review.moved( slide ) );
+    Dom.get( "retime-restore" ).disabled = this.saving;
+  },
+
+  // Changing src drops the load still running for the frame before.
+  preview() {
+    const image = Dom.get( "lightbox-image" );
+    image.classList.add( "is-loading" );
+    image.src = Api.peekUrl( Review.job , this.sec() );
+  },
+
+  status( message , failed ) {
+    const line = Dom.get( "retime-status" );
+    Dom.text( line , message );
+    line.classList.toggle( "text-danger" , Boolean( failed ) );
+  },
+
+  key( event ) {
+    const second = Math.round( this.fps );
+    if ( event.key === "ArrowLeft" || event.key === "," ) {
+      event.preventDefault();
+      this.moveBy( event.shiftKey ? -second : -1 );
+    } else if ( event.key === "ArrowRight" || event.key === "." ) {
+      event.preventDefault();
+      this.moveBy( event.shiftKey ? second : 1 );
+    } else if ( event.key === "Enter" && !event.target.closest( "button, a" ) ) {
+      event.preventDefault();
+      this.save( false );
+    }
+  },
+
+  // Keep the frame shown, or (restore) go back to the one detected.
+  async save( restore ) {
+    if ( this.saving ) return;
+    const job = Review.job;
+    const slide = job.slides[ this.index ];
+    if ( !restore && this.frame === this.start_frame ) return;
+    const jobId = job.id;
+    const n = slide.n;
+    // Ctrl+Z puts back the moment the slide had: the detected one is
+    // restored from its saved capture, any other is captured again.
+    const before = Review.moved( slide ) ? slide.captured_sec : null;
+    const after = restore ? null : this.sec();
+    this.saving = true;
+    this.paint();
+    this.status( I18n.get( "retime.saving" ) );
+    try {
+      const saved = await Api.setSlideTime( jobId , n , after );
+      this.saving = false;
+      this.stop();
+      Review.showMoved( jobId , n , saved );
+      Review.say( I18n.format( restore ? "retime.saved_restore" : "retime.saved" , {
+        n: n , time: this.label( saved.captured_sec ) } ) );
+      const apply = async function ( value ) { Review.showMoved( jobId , n , await Api.setSlideTime( jobId , n , value ) ); };
+      Undo.record( {
+        label: I18n.get( "undo.slide_time" ),
+        undo: function () { return apply( before ); },
+        redo: function () { return apply( after ); },
+      } );
+    } catch ( error ) {
+      this.saving = false;
+      this.paint();
+      this.status( I18n.format( "review.save_failed" , { error: error.message } ) , true );
+    }
   },
 };
 
