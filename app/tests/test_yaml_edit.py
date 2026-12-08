@@ -15,7 +15,24 @@ CASES = json.loads((Path(__file__).parent / "yaml_edit_cases.json").read_text(en
 
 
 def comments(raw: str) -> list[str]:
-    return [line[line.index("#"):] for line in raw.split("\n") if "#" in line]
+    found = []
+    for line in raw.split("\n"):
+        start = comment_start(line)
+        if start >= 0:
+            found.append(line[start:])
+    return found
+
+
+def comment_start(line: str) -> int:
+    """Where a line's comment starts, or -1: the first # outside double
+    quotes, so a value like "#7ab8ef" is not taken for one."""
+    quoted = False
+    for index, char in enumerate(line):
+        if char == '"':
+            quoted = not quoted
+        elif char == "#" and not quoted:
+            return index
+    return -1
 
 
 class EditYAMLTest(unittest.TestCase):

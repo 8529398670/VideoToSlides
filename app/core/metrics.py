@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import time
 from datetime import datetime
+from decimal import Decimal
 from typing import Mapping
 
 from starlette.datastructures import Headers
@@ -42,7 +43,30 @@ def _family(lines: list[str], name: str, kind: str, help_text: str) -> None:
 
 
 def _timestamp(moment: datetime) -> str:
-    return f"{moment.timestamp():.3f}"
+    """Whole seconds, as Go's Unix()."""
+    return str(int(moment.timestamp()))
+
+
+def go_float(value: float) -> str:
+    """A float as Go's %g writes it: the shortest digits that read back the
+    same, in the e form (e+08, e-05) when the exponent is below -4 or at least
+    6, and otherwise plain with no trailing zeros. So the sum and uptime lines
+    read the same from either template."""
+    if value == 0:
+        return "0"
+    sign, digits, exponent = Decimal(repr(value)).as_tuple()
+    text = "".join(str(digit) for digit in digits).rstrip("0") or "0"
+    point = len(digits) + int(exponent)  # where the decimal point sits among the digits
+    exp = point - 1
+    prefix = "-" if sign else ""
+    if exp < -4 or exp >= 6:
+        mantissa = text[0] + ("." + text[1:] if len(text) > 1 else "")
+        return f"{prefix}{mantissa}e{'-' if exp < 0 else '+'}{abs(exp):02d}"
+    if point <= 0:
+        return f"{prefix}0.{'0' * -point}{text}"
+    if len(text) <= point:
+        return f"{prefix}{text}{'0' * (point - len(text))}"
+    return f"{prefix}{text[:point]}.{text[point:]}"
 
 
 class Metrics:
@@ -71,27 +95,27 @@ class Metrics:
     def render(self, logs_dropped: int, jobs: Mapping[str, JobRecord]) -> str:
         lines: list[str] = []
 
-        _family(lines, "app_http_requests_total", "counter", "HTTP requests answered, by method and status class.")
+        _family(lines, "app_http_requests_total", "counter", "Requests answered, by method and status class.")
         for (method, klass), count in sorted(self.requests.items()):
             lines.append(f'app_http_requests_total{{method="{method}",status_class="{klass}"}} {count}')
 
         name = "app_http_request_duration_seconds"
-        _family(lines, name, "histogram", "How long requests took, live streams excepted.")
+        _family(lines, name, "histogram", "How long requests took.")
         total = 0
         for bound, count in zip(BUCKETS, self.buckets):
             total += count
             lines.append(f'{name}_bucket{{le="{bound:g}"}} {total}')
         lines.append(f'{name}_bucket{{le="+Inf"}} {self.duration_count}')
-        lines.append(f"{name}_sum {self.duration_sum:.6f}")
+        lines.append(f"{name}_sum {go_float(self.duration_sum)}")
         lines.append(f"{name}_count {self.duration_count}")
 
-        _family(lines, "app_http_requests_in_flight", "gauge", "Requests being answered now, live streams excepted.")
+        _family(lines, "app_http_requests_in_flight", "gauge", "Requests being answered right now.")
         lines.append(f"app_http_requests_in_flight {self.in_flight}")
 
-        _family(lines, "app_uptime_seconds", "gauge", "Seconds since this process started.")
-        lines.append(f"app_uptime_seconds {time.monotonic() - self.started:.3f}")
+        _family(lines, "app_uptime_seconds", "gauge", "Seconds since the server started.")
+        lines.append(f"app_uptime_seconds {go_float(time.monotonic() - self.started)}")
 
-        _family(lines, "app_logs_dropped_total", "counter", "Activity log entries dropped because the writer fell behind.")
+        _family(lines, "app_logs_dropped_total", "counter", "Activity log entries lost because the writer fell behind.")
         lines.append(f"app_logs_dropped_total {logs_dropped}")
 
         name = "app_job_last_success_timestamp_seconds"

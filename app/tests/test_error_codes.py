@@ -27,6 +27,11 @@ class StatusCodes(unittest.TestCase):
             self.assertIn(status_code(status), ERROR_CODES, status)
         self.assertEqual((status_code(503), status_code(200)), ("", ""))
 
+    def test_a_viewer_may_end_its_own_sessions_one_or_many(self) -> None:
+        for path in ("/api/account/sessions/abc/revoke", "/api/bulk/account/sessions/revoke", "/api/account/sessions/revoke-others"):
+            self.assertTrue(viewer_may_call(f"POST {path}"), path)
+        self.assertFalse(viewer_may_call("POST /api/bulk/admin/users/disabled"))
+
 
 class MeListsErrorCodes(RoutesTestCase):
     def test_listed(self) -> None:

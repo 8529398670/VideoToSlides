@@ -75,6 +75,15 @@ class ScheduleTest(JobsTestCase):
         await self.run_due(registry, T0 + HOUR)
         self.assertEqual(self.calls, ["a", "a"])
 
+    async def test_a_start_in_the_future_counts_as_due(self) -> None:
+        """The clock moved back after the job started: it must not sit idle
+        until the clock catches up."""
+        registry = self.registry()
+        registry.register("a", 3600, self.counted("a"))
+        await self.run_due(registry, T0)
+        await self.run_due(registry, T0 - timedelta(minutes=5))
+        self.assertEqual(self.calls, ["a", "a"])
+
     async def test_due_time_survives_a_reopen(self) -> None:
         """The bug this replaces: a server restarted more often than hourly
         never ran its housekeeping, because each start slept an hour first."""
@@ -299,11 +308,14 @@ class HousekeepingTest(unittest.TestCase):
             note, error = housekeeping.purge(self.store)
         self.assertIn("api keys: keys broke", error)
         self.assertIn("login tokens: tokens broke", error)
-        self.assertIn("1 sessions", note)
+        self.assertIn("removed 1 sessions", note)
         self.assertIsNone(self.store.get(db.BUCKET_SESSIONS, session_id))
 
     def test_a_clean_purge_says_so(self) -> None:
-        self.assertEqual(housekeeping.purge(self.store), ("nothing to remove", ""))
+        parts = ["expired 0 accounts", "removed 0 sessions", "0 login links"]
+        parts.append("0 keys")
+        parts.append("0 invite links")
+        self.assertEqual(housekeeping.purge(self.store), (", ".join(parts), ""))
 
     def test_backup_notes(self) -> None:
         logger = quiet_logger()
@@ -313,7 +325,7 @@ class HousekeepingTest(unittest.TestCase):
         self.holder._current = replace(cfg, backups=replace(cfg.backups, enabled=True))
         note, error = housekeeping.scheduled_backup(self.store, self.holder, logger)
         self.assertEqual(error, "")
-        self.assertRegex(note, r"^wrote auto-.*\.tar\.gz$")
+        self.assertRegex(note, r"^wrote auto-.*\.tar\.gz, removed \d+ old$")
         self.assertEqual(housekeeping.scheduled_backup(self.store, self.holder, logger), ("not due", ""))
 
     def test_a_backup_that_fails_fails_the_job(self) -> None:

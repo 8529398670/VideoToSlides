@@ -55,6 +55,7 @@ Every tool POST /mcp offers. Written by scripts/api_docs.sh from the registered 
 | [`list_jobs`](#list_jobs) | [`GET /api/jobs`](api.md#get-apijobs) | any key | List videos |
 | [`list_my_sessions`](#list_my_sessions) | [`GET /api/account/sessions`](api.md#get-apiaccountsessions) | any key | Your signed-in devices |
 | [`list_team`](#list_team) | [`GET /api/team`](api.md#get-apiteam) | any key | List team |
+| [`mint_api_key`](#mint_api_key) | [`POST /api/keys/self/mint`](api.md#post-apikeysselfmint) | any key | Make a short-lived key for an agent |
 | [`redetect_job`](#redetect_job) | [`POST /api/jobs/{job_id}/redetect`](api.md#post-apijobsjob_idredetect) | any key | Find slides again |
 | [`rename_account`](#rename_account) | [`POST /api/account/rename`](api.md#post-apiaccountrename) | any key | Rename your account |
 | [`reset_slide_selection`](#reset_slide_selection) | [`POST /api/jobs/{job_id}/slides/reset`](api.md#post-apijobsjob_idslidesreset) | any key | Put the slide choice back to what was detected |
@@ -870,6 +871,24 @@ People with an active account, a page at a time: id and display name. Use the id
 | `limit` | integer | no | 1 to 1000; default `200` | Rows to return. Default 200. |
 | `offset` | integer | no | at least 0 | Rows to skip: the next value of the previous page. |
 
+## mint_api_key
+
+Makes an agent key: acts as the same account as the calling key, an hour by default (expires_in_minutes, 1-1440, never past the calling key's expiry), with the calling key's role or a lower one. Use it to call this HTTP API directly, with Authorization: Bearer <credential>, for bulk work, large data or a route that has no MCP tool. It is revoked with the calling key, cannot make agent keys itself, and a key holds at most 5 live ones. Answers the key and its credential (shown only now), the server's base_url, the API reference's address and the address that revokes it.
+
+|  |  |
+|---|---|
+| Route | [`POST /api/keys/self/mint`](api.md#post-apikeysselfmint) |
+| Read only | no |
+| Destructive | no |
+
+**Arguments**
+
+| Field | Type | Required | Limits | Description |
+|---|---|---|---|---|
+| `expires_in_minutes` | integer or null | no | 1 to 1440 | 1-1440 (24 hours). Default 60. Never later than the calling key's own expiry. |
+| `name` | string | no | at most 80 characters | A label for the key list. Default: Agent key. |
+| `role` | string | no | one of `admin`, `user`, `viewer` | Default: the calling key's role. May be lower, never higher. |
+
 ## redetect_job
 
 Run a finished video again with another detection level -- use it when too few (or too many) slides were found. It reuses the saved scan, so it is much quicker than a full run. The slides are replaced, including any choices made about them; the crop is kept.
@@ -1150,6 +1169,7 @@ Routes an API key may call that have no tool, and why.
 | [`POST /api/jobs/{job_id}/gslides/delete`](api.md#post-apijobsjob_idgslidesdelete) | Used by the page; an agent works through the tools for listing, queueing and converting videos. |
 | [`POST /api/jobs/{job_id}/restore`](api.md#post-apijobsjob_idrestore) | Used by the page; an agent works through the tools for listing, queueing and converting videos. |
 | [`POST /api/jobs/{job_id}/slides/{n}/exclude`](api.md#post-apijobsjob_idslidesnexclude) | Used by the page; an agent works through the tools for listing, queueing and converting videos. |
+| [`POST /api/keys/self/revoke`](api.md#post-apikeysselfrevoke) | Revokes the calling key: over MCP it would end the connection's own key. |
 | [`POST /api/keys/self/rotate`](api.md#post-apikeysselfrotate) | Makes an API key's credential, which no MCP tool does. |
 | [`POST /api/logout`](api.md#post-apilogout) | Ends a browser session; a key has none to end. |
 | [`POST /api/logs/events`](api.md#post-apilogsevents) | The browser's own activity reports (track.js), not an action. |

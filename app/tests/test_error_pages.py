@@ -23,6 +23,8 @@ class NotFoundTests(ErrorPageCase):
             self.assertEqual(response.status_code, 404, path)
             self.assertTrue(response.headers["content-type"].startswith("text/html"), path)
             self.assertIn("Page not found", response.text, path)
+            self.assertIn("<title>Page not found · ", response.text, path)
+            self.assertIn('<link rel="icon" href="/icon.svg"', response.text, path)
             self.assertEqual(response.headers["cache-control"], "no-store", path)
             self.assertIn("content-security-policy", response.headers, path)
 

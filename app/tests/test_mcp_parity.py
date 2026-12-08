@@ -81,6 +81,8 @@ class MCPParity(RoutesTestCase):
         for name, operation in sorted(operations(api_spec()[0]).items()):
             if operation["public"] or operation["path"] in ("/api/logout", "/api/owner/logs/stream"):
                 continue
+            if operation["path"] == "/api/keys/self/revoke":
+                continue  # would revoke the key the walk calls with (test_agent_keys.py covers it)
             path = re.sub(r"\{\w+\}", "999", operation["path"])
             status, reply = self.call(operation["method"], path, key=self.admin_key, body={})
             if status == 200 and isinstance(reply, dict) and operation["path"] == "/api/keys/self/rotate":

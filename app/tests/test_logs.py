@@ -14,6 +14,7 @@ from pathlib import Path
 
 from app.core import encryption, logs
 from app.core.config import LogsConfig
+from app.tests.route_support import RoutesTestCase
 
 
 def request(path: str, status: int, **extra: object) -> dict:
@@ -151,6 +152,23 @@ class QueueTest(LogsTestCase):
         for _ in range(logs.QUEUE_SIZE + 5):
             logger.log(request("/", 200))
         self.assertEqual(logger.dropped, 5)
+
+
+class UIEventsRouteTest(RoutesTestCase):
+    def send(self, events: list) -> tuple[int, dict]:
+        cookie = self.user_cookie
+        return self.call("POST", "/api/logs/events", cookie=cookie, body={"csrf_token": self.csrf(cookie), "tab": "t1", "events": events})
+
+    def test_a_batch_that_decodes_counts_what_it_keeps(self) -> None:
+        status, reply = self.send([{"action": "click", "screen": "home", "fields": ["a"], "detail": {"x": 1}}, {"action": "nonsense"}])
+        self.assertEqual(status, 200, reply)
+        self.assertEqual(reply["accepted"], 1)
+
+    def test_a_batch_that_does_not_decode_is_refused_whole(self) -> None:
+        for events in ([{"action": "click"}, {"action": "click", "screen": 5}], [{"action": "click", "fields": "a"}], [{"action": "click", "detail": []}]):
+            with self.subTest(events):
+                status, reply = self.send(events)
+                self.assertEqual((status, reply["error"], reply["code"]), (400, "malformed request body", "invalid"))
 
 
 if __name__ == "__main__":
