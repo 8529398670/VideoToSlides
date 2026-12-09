@@ -10,6 +10,12 @@
 // for this job. Apply queues the job: it skips the scan and the download,
 // so it is quick.
 //
+// "Prepare every level" makes that run capture for Strict through Loose at
+// once. A job captured that way (job.all_levels) switches between those
+// levels without running at all: the estimate is then the exact slide
+// count, Apply becomes "Switch level", and Review stays open on the new
+// level. Every N seconds and pinned knobs still run the video again.
+//
 // Opened from a job's card (made prominent when 0 or 1 slides were found)
 // and from Review.
 const FindMore = {
@@ -41,6 +47,7 @@ const FindMore = {
     Dom.get( "find-more-interval" ).addEventListener( "input" , function () { FindMore.estimateSoon(); } );
     Dom.get( "find-more-reset" ).addEventListener( "click" , function () {
       FindMore.knobs = {};
+      FindMore.renderLevel();
       FindMore.estimateSoon();
     } );
     this.buildKnobs();
@@ -83,6 +90,7 @@ const FindMore = {
       if ( input.value === "" || !Number.isFinite( value ) ) delete this.knobs[ knob ];
       else this.knobs[ knob ] = value;
     }
+    this.renderLevel();
     this.estimateSoon();
   },
 
@@ -103,6 +111,7 @@ const FindMore = {
     Dom.show( banner , few );
     Dom.show( Dom.get( "find-more-error" ) , false );
     Dom.get( "find-more-advanced" ).open = Object.keys( this.knobs ).length > 0;
+    Dom.get( "find-more-all-levels" ).checked = false;
     this.renderLevel();
     const dialog = Dom.get( "find-more-dialog" );
     if ( !dialog.open ) dialog.showModal();
@@ -120,12 +129,26 @@ const FindMore = {
     return choice;
   },
 
+  // A level every-level capture covers: not "every N seconds", no knobs.
+  plain() {
+    return this.level() !== "interval" && Object.keys( this.knobs ).length === 0;
+  },
+
+  // Whether applying switches level at once instead of running.
+  instant() {
+    return Boolean( this.job && this.job.all_levels ) && this.plain();
+  },
+
   renderLevel() {
     const level = this.level();
     Dom.text( Dom.get( "find-more-level-help" ) , I18n.get( "find_more.help_" + level ) );
     Dom.show( Dom.get( "find-more-interval-row" ) , level === "interval" );
     // "Every N seconds" ignores the detector, so its thresholds mean nothing.
     Dom.show( Dom.get( "find-more-advanced" ) , level !== "interval" );
+    const instant = this.instant();
+    Dom.show( Dom.get( "find-more-all-row" ) , !instant && this.plain() );
+    Dom.text( Dom.get( "find-more-note" ) , I18n.get( instant ? "find_more.switch_note" : "find_more.reset_note" ) );
+    Dom.text( Dom.get( "find-more-go" ) , I18n.get( instant ? "find_more.switch_button" : "find_more.apply_button" ) );
   },
 
   estimateSoon() {
@@ -155,7 +178,7 @@ const FindMore = {
       Dom.clear( Dom.get( "find-more-strip" ) );
       return;
     }
-    Dom.text( line , I18n.format( "find_more.estimate" , { count: answer.estimate , now: job.slide_count || 0 } ) );
+    Dom.text( line , I18n.format( answer.exact ? "find_more.exact" : "find_more.estimate" , { count: answer.estimate , now: job.slide_count || 0 } ) );
     this.drawStrip( answer.times || [] , job.duration_sec || 0 );
   },
 
@@ -188,8 +211,12 @@ const FindMore = {
     if ( !job ) return;
     const button = Dom.get( "find-more-go" );
     button.disabled = true;
+    const choice = this.choice();
+    if ( this.plain() && Dom.get( "find-more-all-levels" ).checked ) choice.all_levels = true;
+    const before = ( job.detect && job.detect.level ) || "default";
+    let answer;
     try {
-      await Api.redetectJob( job.id , this.choice() );
+      answer = await Api.redetectJob( job.id , choice );
     } catch ( error ) {
       Dom.text( Dom.get( "find-more-error" ) , error.message );
       Dom.show( Dom.get( "find-more-error" ) , true );
@@ -199,6 +226,12 @@ const FindMore = {
     button.disabled = false;
     Dom.get( "find-more-dialog" ).close();
     const review = Dom.get( "review-dialog" );
+    if ( answer && answer.switched ) {
+      // No run: the slides are already there. Review stays open on them.
+      Review.switched( job.id , before , choice.level );
+      Jobs.refresh();
+      return;
+    }
     if ( review.open ) review.close();
     Jobs.refresh();
   },

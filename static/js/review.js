@@ -1,8 +1,9 @@
 // Review: every slide a job extracted, as a grid.
 //
-// Picking slides works like a file manager: click selects one, Shift-click
-// a range from the last slide clicked, Ctrl-click (Cmd on a Mac) adds or
-// removes one, Ctrl-A selects all. "Leave out" / "Include" -- or X -- then
+// Picking slides works like checkboxes: click adds a slide to the selection
+// or takes it out (Ctrl/Cmd-click does the same), Shift-click adds the range
+// from the last slide clicked, Ctrl-A selects all. A click never clears the
+// rest of the selection; Escape or "Select none" does. "Leave out" / "Include" -- or X -- then
 // apply to the selection, and "Keep only selected" makes the deck exactly
 // the selection. Every change saves at once and says so in the dialog
 // (errors too: the page's error banner is hidden behind it). Double-click or "View" opens a slide full size,
@@ -20,6 +21,11 @@
 // Adjust time (in the full-size view, see Retime below) moves one slide to
 // another frame of the video.
 //
+// Level: a video captured at every level (job.all_levels, see find_more.js)
+// shows a slider beside its detection level. Moving it switches level at
+// once, with no run: the grid shows that level's slides, slides left out or
+// brought back by hand keep that choice, and Ctrl+Z switches back.
+//
 // Exclusions, moved slides and the crop are saved on the server, so closing
 // this and exporting later still honours them.
 const Review = {
@@ -31,6 +37,10 @@ const Review = {
   draft: null,
   busy: false,
   note: "",
+  // Level slider: its pending switch, and a count so only the newest
+  // answer redraws the grid.
+  levelTimer: null,
+  levelAsked: 0,
 
   init() {
     const dialog = Dom.get( "review-dialog" );
@@ -72,6 +82,13 @@ const Review = {
     Dom.get( "review-select-all" ).addEventListener( "click" , function () { Review.selectAll(); } );
     Dom.get( "review-select-none" ).addEventListener( "click" , function () { Review.selectNone(); } );
     Dom.get( "review-reset" ).addEventListener( "click" , function () { Review.resetSelection(); } );
+
+    Dom.get( "review-level" ).addEventListener( "input" , function ( event ) {
+      const level = FindMore.LEVELS[ Number( event.target.value ) ];
+      Review.renderLevelName( level );
+      clearTimeout( Review.levelTimer );
+      Review.levelTimer = setTimeout( function () { Review.switchLevel( level ); } , 250 );
+    } );
 
     Dom.get( "review-crop-draw" ).addEventListener( "click" , function () { Review.drawCrop(); } );
     Dom.get( "review-crop-detect" ).addEventListener( "click" , function () { Review.detectCrop(); } );
@@ -132,13 +149,62 @@ const Review = {
     Dom.text( source , sourceUrl );
     Dom.show( source , Boolean( sourceUrl ) );
     const level = ( job.detect && job.detect.level ) || "default";
-    Dom.text( Dom.get( "review-detect-status" ) , I18n.format( "review.detect_status" , {
-      level: I18n.get( "find_more.level_" + level ) } ) );
+    this.renderLevelName( level );
+    Dom.show( Dom.get( "review-level-box" ) , Boolean( job.all_levels ) && level !== "interval" );
+    if ( job.all_levels ) Dom.get( "review-level" ).value = String( Math.max( 0 , FindMore.LEVELS.indexOf( level ) ) );
     Dom.show( Dom.get( "review-find-more" ) , Boolean( job.can_rerun ) );
     this.renderGrid();
     this.renderCount();
     const dialog = Dom.get( "review-dialog" );
     if ( !dialog.open ) dialog.showModal();
+  },
+
+  renderLevelName( level ) {
+    Dom.text( Dom.get( "review-detect-status" ) , I18n.format( "review.detect_status" , {
+      level: I18n.get( "find_more.level_" + level ) } ) );
+  },
+
+  // The level slider moved: switch, then show the new level's slides.
+  async switchLevel( level ) {
+    const job = this.job;
+    if ( !job ) return;
+    const before = ( job.detect && job.detect.level ) || "default";
+    if ( level === before ) return;
+    const asked = ++this.levelAsked;
+    try {
+      await Api.redetectJob( job.id , { level: level } );
+    } catch ( error ) {
+      if ( asked !== this.levelAsked ) return;
+      this.renderLevelName( before );
+      Dom.get( "review-level" ).value = String( FindMore.LEVELS.indexOf( before ) );
+      this.say( I18n.format( "review.save_failed" , { error: error.message } ) , true );
+      return;
+    }
+    if ( asked !== this.levelAsked ) return;
+    await this.switched( job.id , before , level );
+  },
+
+  // A job now shows another level (from the slider or Find more slides):
+  // redraw Review if it is open on it, and let Ctrl+Z switch back.
+  async switched( jobId , before , level ) {
+    await this.showLevel( jobId , level );
+    const apply = async function ( value ) {
+      await Api.redetectJob( jobId , { level: value } );
+      await Review.showLevel( jobId , value );
+      Jobs.refresh();
+    };
+    Undo.record( {
+      label: I18n.get( "undo.level" ),
+      undo: function () { return apply( before ); },
+      redo: function () { return apply( level ); },
+    } );
+  },
+
+  async showLevel( jobId , level ) {
+    if ( !this.job || this.job.id !== jobId || !Dom.get( "review-dialog" ).open ) return;
+    await this.open( jobId );
+    this.say( I18n.format( "review.saved_level" , {
+      level: I18n.get( "find_more.level_" + level ) , count: this.job.slides.length } ) );
   },
 
   renderCount() {
@@ -219,20 +285,15 @@ const Review = {
   // --- Selection --------------------------------------------------------
 
   pick( index , event ) {
-    const adding = event.ctrlKey || event.metaKey;
     if ( event.shiftKey && this.anchor !== null ) {
-      if ( !adding ) this.selected.clear();
       const from = Math.min( this.anchor , index );
       const to = Math.max( this.anchor , index );
       for ( let i = from ; i <= to ; i += 1 ) this.selected.add( i );
-    } else if ( adding ) {
+    } else {
       if ( this.selected.has( index ) ) this.selected.delete( index );
       else this.selected.add( index );
-      this.anchor = index;
-    } else {
-      this.selected = new Set( [ index ] );
-      this.anchor = index;
     }
+    this.anchor = index;
     this.paintSelection();
   },
 

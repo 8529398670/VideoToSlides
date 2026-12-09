@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import ipaddress
 import posixpath
+import re
 import sys
 import time
 from collections import deque
@@ -233,6 +234,12 @@ SIGN_IN_PATHS = frozenset({
     "/api/join/create",
 })
 
+# A slide's picture: the review grid asks for one per slide, again whenever
+# the grid is redrawn (a crop applied), and the full-size view one per step.
+# Each is a file read behind the usual sign-in check, as cheap as a static
+# file, so like those they spend no budget. Not /peek, which runs ffmpeg.
+SLIDE_IMAGE_PATH = re.compile(r"^/api/jobs/[^/]+/(thumbs|slides|frames)/\d+$")
+
 BUDGET_GENERAL = "general"
 BUDGET_SIGN_IN = "sign-in"
 BUDGET_NONE = "none"
@@ -258,11 +265,14 @@ def budget_for(method: str, path: str) -> str:
     Static files are exempt because index.html alone pulls in more than
     twenty, all no-store, so counting them meant about five reloads a minute
     hit a 429. Serving one touches no database and no credential. The page
-    itself is not exempt, and neither is anything under /api."""
+    itself is not exempt, and nothing under /api is either but a slide's
+    picture (SLIDE_IMAGE_PATH)."""
     normalised = normalise_path(path)
     if method == "POST" and normalised in SIGN_IN_PATHS:
         return BUDGET_SIGN_IN
     if static_asset(method, normalised):
+        return BUDGET_NONE
+    if method in ("GET", "HEAD") and SLIDE_IMAGE_PATH.match(normalised):
         return BUDGET_NONE
     return BUDGET_GENERAL
 

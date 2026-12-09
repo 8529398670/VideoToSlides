@@ -621,6 +621,10 @@ def command_detect_builds(store: db.Store, cfg: config.Config, args: argparse.Na
     job = jobs.get_job(store, args.job_id)
     if job is None or job.status != jobs.STATUS_READY:
         raise ManageError(f"job {args.job_id} does not exist or is not finished")
+    if job.all_levels:
+        # Its slides are every level's at once; build steps are per level.
+        raise ManageError(f"job {job.id} was captured at every level -- run it again instead: "
+                          f"python -m app manage requeue-job --job-id {job.id}")
     settings.apply_tunables(settings_model.get_overrides(store))
     directory = files.job_dir(cfg, job.id)
     motion = runner.load_motion(directory)

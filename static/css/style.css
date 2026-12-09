@@ -1160,6 +1160,9 @@ label.choice input { width: 1.2rem; height: 1.2rem; margin: 0; accent-color: var
 
 .review-toolbar .row-actions { margin-left: auto; }
 .review-tool-label { font-weight: 600; }
+/* The level slider of a video captured at every level. */
+.review-level { display: inline-flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.review-level .form-range { width: 10rem; }
 #review-crop-status.is-draft { color: var(--bs-warning-text-emphasis); background: var(--bs-warning-bg-subtle); padding: 0.1rem 0.5rem; border-radius: 999px; }
 
 .slide-grid {

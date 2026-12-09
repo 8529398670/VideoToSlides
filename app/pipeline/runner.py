@@ -58,6 +58,9 @@ class Slide:
     # incremental build). Kept on disk and in the review grid, but excluded
     # from decks by default.
     build_step: bool = False
+    # From an "all levels" run: {level: {"build": bool, "start": float}} for
+    # each level of levels.LADDER that keeps this slide; None otherwise.
+    levels: dict[str, dict] | None = None
 
 
 @dataclass
@@ -69,6 +72,8 @@ class Result:
     slides: list[Slide] = field(default_factory=list)
     # How each stage narrowed things down -- shown in the UI and the log.
     counts: dict[str, int] = field(default_factory=dict)
+    # Whether the slides carry every level's membership (Slide.levels).
+    all_levels: bool = False
 
 
 def slide_name(n: int) -> str:
@@ -155,7 +160,8 @@ def mark_build_steps(slides: list[Slide], slides_dir: Path, motion: np.ndarray |
 def process_video(video_path: Path, out_dir: Path, scan_workers: int, extract_workers: int,
                   report: Report, log: Callable[[str], None] = print, *,
                   reuse_scan: bool = False, detect_choice: dict | None = None,
-                  full_resolution: "Callable[[], Path | Stream | None] | None" = None) -> Result:
+                  full_resolution: "Callable[[], Path | Stream | None] | None" = None,
+                  all_levels: bool = False) -> Result:
     """reuse_scan: use the timeline and motion map a previous run saved,
     when both are there, instead of scanning again. detect_choice: the
     job's detection level (levels.py), applied on top of the tunables for
@@ -163,17 +169,21 @@ def process_video(video_path: Path, out_dir: Path, scan_workers: int, extract_wo
     from, when video_path is only a low-resolution copy -- a local file
     (the full video, downloaded while the copy was scanned) or a Stream
     (see extract.py); asked just before extraction, and may block until
-    that download is done."""
+    that download is done. all_levels: capture for every level of
+    levels.LADDER at once (only for a plain detect_choice, levels.is_plain),
+    so the job can later switch level without running again; the slides of
+    detect_choice's level are the ones a run at that level alone gives."""
     with levels.applied(None):
         # The calibrated values, whatever the caller left in tunables: what
         # the scan and the noise filter's density are judged at.
         return _process(video_path, out_dir, scan_workers, extract_workers, report, log,
-                        reuse_scan, detect_choice, full_resolution)
+                        reuse_scan, detect_choice, full_resolution,
+                        all_levels and levels.is_plain(detect_choice))
 
 
 def _process(video_path: Path, out_dir: Path, scan_workers: int, extract_workers: int, report: Report,
              log: Callable[[str], None], reuse_scan: bool, detect_choice: dict | None,
-             full_resolution: "Callable[[], Path | Stream | None] | None") -> Result:
+             full_resolution: "Callable[[], Path | Stream | None] | None", all_levels: bool) -> Result:
     timeline = load_timeline(out_dir) if reuse_scan else None
     motion = load_motion(out_dir) if timeline is not None else None
     reuse = timeline is not None and motion is not None
@@ -195,6 +205,10 @@ def _process(video_path: Path, out_dir: Path, scan_workers: int, extract_workers
         timeline.save(out_dir / TIMELINE_FILE)
         log(f"{len(base_cuts)} candidate slide-cuts over {duration_sec:.0f}s of video")
 
+    if all_levels:
+        return _all_levels(video_path, out_dir, extract_workers, report, log, full_resolution,
+                           timeline, base_cuts, motion, info, reuse, detect_choice)
+
     # Everything from here runs with the job's own level, if it has one:
     # levels.applied(None) above put the calibrated values back, so nesting
     # the job's choice inside it is the whole override.
@@ -212,6 +226,62 @@ def _process(video_path: Path, out_dir: Path, scan_workers: int, extract_workers
                 "(likely talking-head/dead-air, no slide on screen)")
         log(f"{len(scenes)} slide(s) after transition-burst merging")
 
+    grabbed, lowres = _extract(video_path, out_dir, timestamps, extract_workers, report, log, full_resolution)
+    present = [i for i, path in enumerate(grabbed) if path is not None]
+
+    report(STAGE_FILTERING, 0.0)
+    frame_paths = [grabbed[i] for i in present]
+    kept = [present[k] for k in dedupe.filter_duplicates(frame_paths)]  # type: ignore[arg-type]
+    log(f"{len(kept)}/{len(present)} kept after duplicate filtering")
+
+    slides_dir = out_dir / SLIDES_DIR
+    thumbs_dir = out_dir / THUMBS_DIR
+    slides_dir.mkdir(parents=True, exist_ok=True)
+    thumbs_dir.mkdir(parents=True, exist_ok=True)
+    result = Result(width=info.width, height=info.height, fps=info.fps, duration_sec=duration_sec)
+    _size_from(result, grabbed[kept[0]] if kept else None)
+    for n, index in enumerate(kept, start=1):
+        name = slide_name(n)
+        source = grabbed[index]
+        assert source is not None
+        source.replace(slides_dir / name)
+        extract.make_thumbnail(slides_dir / name, thumbs_dir / name)
+        result.slides.append(Slide(
+            n=n, file=name,
+            start_sec=round(scenes[index]["start_sec"], 3),
+            captured_sec=round(timestamps[index], 3),
+            energy=scenes[index]["energy"],
+        ))
+        report(STAGE_FILTERING, n / max(1, len(kept)))
+    shutil.rmtree(out_dir / WORK_DIR, ignore_errors=True)
+    build_steps = mark_build_steps(result.slides, slides_dir, motion, log)
+
+    result.counts = {
+        **counts,
+        "extracted": len(present),
+        "slides": len(kept),
+        "build_steps": build_steps,
+        "lowres_frames": sum(1 for index in kept if index in lowres),
+        "rescanned": 0 if reuse else 1,
+    }
+    return result
+
+
+def _size_from(result: Result, first: Path | None) -> None:
+    """The slides' size is the captures' (a full-resolution stream can be
+    larger than the video that was probed)."""
+    if first is None:
+        return
+    with Image.open(first) as image:
+        result.width, result.height = image.size
+
+
+def _extract(video_path: Path, out_dir: Path, timestamps: list[float], extract_workers: int, report: Report,
+             log: Callable[[str], None],
+             full_resolution: "Callable[[], Path | Stream | None] | None") -> tuple[list[Path | None], set[int]]:
+    """Grab the frame at each time into WORK_DIR, from the full-resolution
+    video when there is one. Returns one path (or None) per time, and the
+    indices that came from the low-resolution copy instead."""
     stream = None
     capture_path = video_path
     if full_resolution is not None and timestamps:
@@ -226,62 +296,116 @@ def _process(video_path: Path, out_dir: Path, scan_workers: int, extract_workers
         else:
             stream = found
     report(STAGE_EXTRACTING, 0.0)
-    work_dir = out_dir / WORK_DIR
     stats: dict = {}
     grabbed = extract.extract_frames_bulk(
-        str(capture_path), timestamps, work_dir, extract_workers,
+        str(capture_path), timestamps, out_dir / WORK_DIR, extract_workers,
         lambda done, total: report(STAGE_EXTRACTING, done / total),
         stream=stream, stats=stats,
     )
-    present = [i for i, path in enumerate(grabbed) if path is not None]
-    log(f"extracted {len(present)}/{len(scenes)} candidate frames"
+    log(f"extracted {sum(1 for path in grabbed if path is not None)}/{len(timestamps)} candidate frames"
         + (f" from the {stream.width}x{stream.height} stream" if stream is not None else ""))
     lowres = set(stats.get("lowres") or [])
     if stream is not None and lowres:
         log(f"{len(lowres)} frame(s) came from the low-resolution copy")
         if stream.width and stream.height:
             for i in lowres:
-                if grabbed[i] is not None:
-                    extract.match_size(grabbed[i], (stream.width, stream.height))
+                path = grabbed[i]
+                if path is not None:
+                    extract.match_size(path, (stream.width, stream.height))
+    return grabbed, lowres
+
+
+def _all_levels(video_path: Path, out_dir: Path, extract_workers: int, report: Report,
+                log: Callable[[str], None], full_resolution: "Callable[[], Path | Stream | None] | None",
+                timeline: scan.Timeline, base_cuts: list, motion: np.ndarray, info: probe.VideoInfo,
+                reuse: bool, detect_choice: dict | None) -> Result:
+    """Capture for every level of levels.LADDER in one go. Each level plans
+    its captures as a run at that level would; the frames of all of them
+    are grabbed once (a time two levels share is grabbed once), and then
+    each level filters duplicates and marks build steps over its own
+    captures, exactly as its own run would. A slide is any capture some
+    level keeps, tagged with the levels that keep it (Slide.levels): the
+    job shows the slides of its current level and can switch to another
+    without running again."""
+    duration_sec = info.duration_sec
+    active = levels.level_of(detect_choice)
+    # Resolved first, from the calibrated values (see levels.set_values).
+    values = {level: levels.resolve({"level": level}) for level in levels.LADDER}
+    plans: dict[str, tuple[list, list[float], dict[str, int]]] = {}
+    for level in levels.LADDER:
+        levels.set_values(values[level])
+        plans[level] = detect.plan_captures(scan.candidates_from_timeline(timeline), duration_sec,
+                                            density_cuts=base_cuts)
+        log(f"level {level}: {len(plans[level][0])} capture(s) planned")
+
+    def key(t: float) -> float:
+        return round(t, 3)
+
+    times = sorted({key(t) for _, planned, _ in plans.values() for t in planned})
+    log(f"all levels: {len(times)} distinct frame(s) to capture")
+    grabbed, lowres = _extract(video_path, out_dir, times, extract_workers, report, log, full_resolution)
+    frame_at = dict(zip(times, grabbed))
+    lowres_at = {times[i] for i in lowres}
 
     report(STAGE_FILTERING, 0.0)
-    frame_paths = [grabbed[i] for i in present]
-    kept = [present[k] for k in dedupe.filter_duplicates(frame_paths)]
-    log(f"{len(kept)}/{len(present)} kept after duplicate filtering")
+    # level -> [(capture time, scene)] it keeps, in order.
+    kept_by_level: dict[str, list[tuple[float, dict]]] = {}
+    for level in levels.LADDER:
+        levels.set_values(values[level])
+        scenes, planned, _ = plans[level]
+        present = [i for i, t in enumerate(planned) if frame_at.get(key(t)) is not None]
+        paths = [frame_at[key(planned[i])] for i in present]
+        kept = [present[k] for k in dedupe.filter_duplicates(paths)]  # type: ignore[arg-type]
+        kept_by_level[level] = [(key(planned[i]), scenes[i]) for i in kept]
+        log(f"level {level}: {len(kept)}/{len(present)} kept after duplicate filtering")
 
     slides_dir = out_dir / SLIDES_DIR
     thumbs_dir = out_dir / THUMBS_DIR
     slides_dir.mkdir(parents=True, exist_ok=True)
     thumbs_dir.mkdir(parents=True, exist_ok=True)
-    width, height = info.width, info.height
-    if kept:
-        first = grabbed[kept[0]]
-        assert first is not None
-        with Image.open(first) as image:
-            width, height = image.size
-    result = Result(width=width, height=height, fps=info.fps, duration_sec=duration_sec)
-    for n, index in enumerate(kept, start=1):
+    slide_times = sorted({t for kept in kept_by_level.values() for t, _ in kept})
+    result = Result(width=info.width, height=info.height, fps=info.fps, duration_sec=duration_sec, all_levels=True)
+    _size_from(result, frame_at[slide_times[0]] if slide_times else None)
+    by_time: dict[float, Slide] = {}
+    for n, t in enumerate(slide_times, start=1):
         name = slide_name(n)
-        source = grabbed[index]
+        source = frame_at[t]
         assert source is not None
         source.replace(slides_dir / name)
         extract.make_thumbnail(slides_dir / name, thumbs_dir / name)
-        result.slides.append(Slide(
-            n=n, file=name,
-            start_sec=round(scenes[index]["start_sec"], 3),
-            captured_sec=round(timestamps[index], 3),
-            energy=scenes[index]["energy"],
-        ))
-        report(STAGE_FILTERING, n / max(1, len(kept)))
-    shutil.rmtree(work_dir, ignore_errors=True)
-    build_steps = mark_build_steps(result.slides, slides_dir, motion, log)
+        by_time[t] = Slide(n=n, file=name, start_sec=0.0, captured_sec=t, energy=0.0, levels={})
+        report(STAGE_FILTERING, 0.8 * n / max(1, len(slide_times)))
+    shutil.rmtree(out_dir / WORK_DIR, ignore_errors=True)
 
+    # Build steps, per level: whether the next capture completes this one
+    # depends on which capture comes next, and that differs between levels.
+    # The slide's own fields are the active level's; a slide the active
+    # level does not keep takes those of the first level that does.
+    named: set[float] = set()
+    for done, level in enumerate(sorted(levels.LADDER, key=lambda name: name != active), start=1):
+        levels.set_values(values[level])
+        chain = [Slide(n=by_time[t].n, file=by_time[t].file, start_sec=round(scene["start_sec"], 3),
+                       captured_sec=t, energy=scene["energy"]) for t, scene in kept_by_level[level]]
+        mark_build_steps(chain, slides_dir, motion, lambda message, level=level: log(f"level {level}: {message}"))
+        for step in chain:
+            slide = by_time[step.captured_sec]
+            assert slide.levels is not None
+            slide.levels[level] = {"build": step.build_step, "start": step.start_sec}
+            if step.captured_sec not in named:
+                named.add(step.captured_sec)
+                slide.start_sec, slide.build_step, slide.energy = step.start_sec, step.build_step, step.energy
+        report(STAGE_FILTERING, 0.8 + 0.2 * done / len(levels.LADDER))
+    result.slides = [by_time[t] for t in slide_times]
+
+    _, planned, counts = plans[active]
+    shown = [slide for slide in result.slides if slide.levels and active in slide.levels]
     result.counts = {
         **counts,
-        "extracted": len(present),
-        "slides": len(kept),
-        "build_steps": build_steps,
-        "lowres_frames": sum(1 for index in kept if index in lowres),
+        "extracted": sum(1 for t in planned if frame_at.get(key(t)) is not None),
+        "slides": len(shown),
+        "build_steps": sum(1 for slide in shown if slide.build_step),
+        "lowres_frames": sum(1 for slide in shown if slide.captured_sec in lowres_at),
         "rescanned": 0 if reuse else 1,
+        "all_levels_frames": len(times),
     }
     return result

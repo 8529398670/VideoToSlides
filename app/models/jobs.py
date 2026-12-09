@@ -105,11 +105,13 @@ class Job:
     fps: float | None = None
     counts: dict[str, int] = field(default_factory=dict)
     # [{n, file, start_sec, captured_sec, energy, build_step, excluded,
-    #   auto_excluded, auto_captured_sec?, v?}]
+    #   auto_excluded, auto_captured_sec?, v?, levels?, touched?}]
     # auto_excluded is the choice detection made, so Review can put every
     # slide back to it. auto_captured_sec is the detected time, kept once
     # the slide is moved to another frame; v counts those moves, and image
-    # URLs carry it.
+    # URLs carry it. levels (all_levels jobs): {level: {"build", "start"}}
+    # for each level that keeps the slide; touched: left out or brought back
+    # by hand, so switching level keeps that choice.
     slides: list[dict[str, Any]] = field(default_factory=list)
     # {"pptx" | "pdf": {"status", "error", "at"}, "gslides": {"status", "error", "url", "at"}}
     exports: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -134,6 +136,11 @@ class Job:
     # The next run re-detects from the saved scan instead of scanning again
     # (set by redetect_job, cleared by retry_job and when the run finishes).
     reuse_scan: bool = False
+    # Captured for every level of levels.LADDER at once (runner.py): the
+    # slides of all of them are kept, the job shows its current level's, and
+    # switch_level changes level without running again. Before the run
+    # finishes it is the request to run that way.
+    all_levels: bool = False
 
     @property
     def active(self) -> bool:
@@ -175,8 +182,34 @@ class Job:
         return state.get("url") if state.get("status") == EXPORT_DONE else None
 
     @property
+    def level(self) -> str:
+        return (self.detect or {}).get("level", "default")
+
+    def in_level(self, slide: dict[str, Any]) -> bool:
+        """Whether the job's current level keeps this slide. Slides from an
+        ordinary run belong to it whatever it is."""
+        kept = slide.get("levels")
+        return not kept or self.level in kept
+
+    @property
+    def shown_slides(self) -> list[dict[str, Any]]:
+        """The slides of the current level: the ones Review, the counts and
+        the decks know about. Every other slide is only kept for switching."""
+        return [slide for slide in self.slides if self.in_level(slide)]
+
+    @property
     def included_slides(self) -> list[dict[str, Any]]:
-        return [slide for slide in self.slides if not slide.get("excluded")]
+        return [slide for slide in self.shown_slides if not slide.get("excluded")]
+
+    def level_counts(self) -> dict[str, int] | None:
+        """How many slides each prepared level keeps, for an all_levels job."""
+        if not self.all_levels:
+            return None
+        counts: dict[str, int] = {}
+        for slide in self.slides:
+            for level in slide.get("levels") or {}:
+                counts[level] = counts.get(level, 0) + 1
+        return counts
 
     def to_record(self) -> Record:
         record = asdict(self)
@@ -211,16 +244,19 @@ class Job:
             "duration_sec": self.duration_sec,
             "fps": self.fps,
             "counts": self.counts,
-            "slide_count": len(self.slides),
+            "slide_count": len(self.shown_slides),
             "included_count": len(self.included_slides),
-            "build_step_count": sum(1 for slide in self.slides if slide.get("build_step")),
-            "hidden_build_steps": sum(1 for slide in self.slides if slide.get("build_step") and slide.get("excluded")),
+            "build_step_count": sum(1 for slide in self.shown_slides if slide.get("build_step")),
+            "hidden_build_steps": sum(1 for slide in self.shown_slides if slide.get("build_step") and slide.get("excluded")),
             "can_rerun": self.can_rerun,
             "downloaded": self.downloaded,
             "exports": self.exports,
             "gslides_url": self.gslides_url,
             "crop": self.crop["box"] if self.crop else None,
             "detect": self.detect or {"level": "default"},
+            "all_levels": self.all_levels,
+            # {level: slides it keeps}, for an all_levels job; else None.
+            "level_counts": self.level_counts(),
             # The uncropped frame, which thumbnails always show.
             "frame_width": self.crop["full_width"] if self.crop else self.width,
             "frame_height": self.crop["full_height"] if self.crop else self.height,
@@ -239,7 +275,7 @@ class Job:
                     "auto_captured_sec": slide.get("auto_captured_sec", slide["captured_sec"]),
                     "v": slide.get("v", 0),
                 }
-                for slide in self.slides
+                for slide in self.shown_slides
             ]
         return payload
 
@@ -501,7 +537,7 @@ def set_playlist(store: Store, job_id: int, playlist: dict[str, Any] | None) -> 
 
 def finish_job(store: Store, job_id: int, width: int, height: int, duration_sec: float,
                counts: dict[str, int], slides: list[dict[str, Any]], crop: dict[str, Any] | None = None,
-               fps: float | None = None) -> bool:
+               fps: float | None = None, all_levels: bool = False) -> bool:
     def mutate(record: Record) -> bool:
         if record["status"] not in RUNNING_STATUSES:
             return False
@@ -513,7 +549,7 @@ def finish_job(store: Store, job_id: int, width: int, height: int, duration_sec:
             slides=[dict(slide, excluded=bool(slide.get("build_step")), auto_excluded=bool(slide.get("build_step")))
                     for slide in slides],
             exports={}, finished_at=to_iso(utc_now()), crop=crop, reuse_scan=False,
-            fps=round(fps, 4) if fps else None,
+            fps=round(fps, 4) if fps else None, all_levels=all_levels,
         )
         return True
 
@@ -586,16 +622,50 @@ def retry_job(store: Store, job_id: int) -> Job | None:
     return _update(store, job_id, mutate)
 
 
-def redetect_job(store: Store, job_id: int, detect: dict[str, Any]) -> Job | None:
+def redetect_job(store: Store, job_id: int, detect: dict[str, Any], all_levels: bool = False) -> Job | None:
     """Run a finished job again with another detection choice, from its
     saved scan where it has one. Like retry_job, the slides and exports go;
-    the crop stays."""
+    the crop stays. all_levels: capture for every level at once (Job.all_levels)."""
     def mutate(record: Record) -> bool:
         if record["status"] not in RETRYABLE_STATUSES:
             return False
         record.update(status=STATUS_QUEUED, progress=0.0, error=None, slides=[], counts={}, exports={},
                       finished_at=None, run=record.get("run", 1) + 1, reuse_scan=True,
-                      detect=None if detect == {"level": "default"} else detect)
+                      detect=None if detect == {"level": "default"} else detect, all_levels=all_levels)
+        return True
+
+    return _update(store, job_id, mutate)
+
+
+def switch_level(store: Store, job_id: int, level: str) -> Job | None:
+    """Show another prepared level of an all_levels job: no run, the slides
+    are all there. Each slide the new level keeps takes that level's build
+    step and start time; one never left out or brought back by hand takes
+    that level's choice too, and one that was keeps it. Decks already made
+    show the old level, so their states are cleared. None if the job is not
+    a finished all_levels job, a deck is being made, or the level was not
+    prepared."""
+
+    def mutate(record: Record) -> bool:
+        if record["status"] != STATUS_READY or not record.get("all_levels") or exporting(record):
+            return False
+        slides = record["slides"]
+        if not any(level in (slide.get("levels") or {}) for slide in slides):
+            return False
+        for slide in slides:
+            info = (slide.get("levels") or {}).get(level)
+            if info is None:
+                continue
+            slide["build_step"] = bool(info["build"])
+            slide["start_sec"] = info["start"]
+            slide["auto_excluded"] = bool(info["build"])
+            if not slide.get("touched"):
+                slide["excluded"] = bool(info["build"])
+        shown = [slide for slide in slides if level in (slide.get("levels") or {})]
+        counts = record.setdefault("counts", {})
+        counts["slides"] = len(shown)
+        counts["build_steps"] = sum(1 for slide in shown if slide["build_step"])
+        record.update(detect=None if level == "default" else {"level": level}, exports={})
         return True
 
     return _update(store, job_id, mutate)
@@ -655,6 +725,7 @@ def set_slides_excluded(store: Store, job_id: int, numbers: list[int], excluded:
         for slide in record["slides"]:
             if slide["n"] in wanted:
                 slide["excluded"] = bool(excluded)
+                slide["touched"] = True
         return True
 
     return _update(store, job_id, mutate)
@@ -669,6 +740,7 @@ def reset_slides_excluded(store: Store, job_id: int) -> Job | None:
             return False
         for slide in record["slides"]:
             slide["excluded"] = auto_excluded(slide)
+            slide.pop("touched", None)
         return True
 
     return _update(store, job_id, mutate)
@@ -717,6 +789,7 @@ def set_slide_excluded(store: Store, job_id: int, n: int, excluded: bool) -> Job
         for slide in record["slides"]:
             if slide["n"] == n:
                 slide["excluded"] = bool(excluded)
+                slide["touched"] = True
                 return True
         return False
 

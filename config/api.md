@@ -3319,7 +3319,7 @@ Text, as `image/jpeg`.
 
 Find slides again
 
-Run a finished video again with another detection level -- use it when too few (or too many) slides were found. It reuses the saved scan, so it is much quicker than a full run. The slides are replaced, including any choices made about them; the crop is kept.
+Run a finished video again with another detection level -- use it when too few (or too many) slides were found. It reuses the saved scan, so it is much quicker than a full run. The slides are replaced, including any choices made about them; the crop is kept. A video already captured at every level (all_levels) switches to strict, default, relaxed or loose at once instead, without running: the reply then has switched: true, and slides left out or brought back by hand stay that way.
 
 |  |  |
 |---|---|
@@ -3337,6 +3337,7 @@ Run a finished video again with another detection level -- use it when too few (
 
 | Field | Type | Required | Limits | Description |
 |---|---|---|---|---|
+| `all_levels` | boolean | no |  | Capture for every level (strict to loose) in this run, so later level changes are instant. Only for a level other than interval, with no knobs. |
 | `csrf_token` | string | no |  | From GET /api/me. Browser sessions only. |
 | `interval_sec` | number | no | 2 to 120; default `10` | Seconds between captures, for level interval. |
 | `knobs` | object | no |  | Exact values that override the level: coarse_diff_thresh, gradual_min_area, min_slide_sec, max_burst_sec, noise_filter, noise_min_rate, region_min_diff. |

@@ -8603,7 +8603,7 @@
     },
     "/api/jobs/{job_id}/redetect": {
       "post": {
-        "description": "Run a finished video again with another detection level -- use it when too few (or too many) slides were found. It reuses the saved scan, so it is much quicker than a full run. The slides are replaced, including any choices made about them; the crop is kept.",
+        "description": "Run a finished video again with another detection level -- use it when too few (or too many) slides were found. It reuses the saved scan, so it is much quicker than a full run. The slides are replaced, including any choices made about them; the crop is kept. A video already captured at every level (all_levels) switches to strict, default, relaxed or loose at once instead, without running: the reply then has switched: true, and slides left out or brought back by hand stay that way.",
         "operationId": "post_api_jobs_job_id_redetect",
         "parameters": [
           {
@@ -8623,6 +8623,10 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
+                  "all_levels": {
+                    "description": "Capture for every level (strict to loose) in this run, so later level changes are instant. Only for a level other than interval, with no knobs.",
+                    "type": "boolean"
+                  },
                   "csrf_token": {
                     "description": "From GET /api/me. Browser sessions only.",
                     "type": "string"

@@ -1215,7 +1215,12 @@
         <p id="find-more-estimate" class="mb-1" role="status"></p>
         <div id="find-more-strip" class="find-more-strip" aria-hidden="true"></div>
       </div>
-      <p class="small text-body-secondary" data-i18n="find_more.reset_note"></p>
+      <div id="find-more-all-row" class="form-check mb-2">
+        <input class="form-check-input" type="checkbox" id="find-more-all-levels" aria-describedby="find-more-all-help" />
+        <label class="form-check-label" for="find-more-all-levels" data-i18n="find_more.all_levels"></label>
+        <div id="find-more-all-help" class="small text-body-secondary" data-i18n="find_more.all_levels_help"></div>
+      </div>
+      <p id="find-more-note" class="small text-body-secondary"></p>
       <p id="find-more-error" class="alert alert-danger" hidden></p>
       <div class="dialog-actions">
         <button type="button" id="find-more-cancel" class="btn btn-outline-secondary" data-i18n="find_more.cancel_button"></button>
@@ -1224,8 +1229,8 @@
     </form>
   </dialog>
 
-  <!-- Review: every extracted slide. Pick slides (click, Shift-click for a
-       range, Ctrl/Cmd-click for one more) to leave them out of the deck, and
+  <!-- Review: every extracted slide. Pick slides (click toggles one, Shift-click
+       adds a range) to leave them out of the deck, and
        crop every slide to one rectangle. See review.js. -->
   <dialog id="review-dialog" class="dialog dialog-wide">
     <div class="review-head">
@@ -1254,6 +1259,10 @@
       <div class="review-toolbar" id="review-detect-bar">
         <span class="review-tool-label" data-i18n="review.detect_label"></span>
         <span id="review-detect-status" class="text-body-secondary small"></span>
+        <span id="review-level-box" class="review-level" data-write hidden>
+          <input type="range" class="form-range" id="review-level" min="0" max="3" step="1" data-i18n-attr="aria-label:review.level_label" />
+          <span id="review-level-help" class="small text-body-secondary" data-i18n="review.level_ready"></span>
+        </span>
         <div class="row-actions" data-write>
           <button type="button" id="review-find-more" class="btn btn-sm btn-outline-secondary" data-i18n="find_more.open_button"></button>
         </div>

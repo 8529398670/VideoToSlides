@@ -189,3 +189,9 @@ CROP_JPEG_QUALITY = 95       # quality of the re-encoded cropped slides.
 SLIDE_WIDTH_IN = 13.333      # 16:9 PowerPoint width; height follows video aspect.
 THUMB_WIDTH = 320            # review-grid thumbnail width in pixels.
 JPEG_QUALITY = 2             # ffmpeg -q:v for extracted slides (2 = near-lossless).
+
+# --- Detection levels ----------------------------------------------------------
+# Capture for every detection level (strict to loose) in one run, so Review
+# can switch level at once instead of running the video again. Costs more
+# frame grabs on the first run (one per distinct capture time of any level).
+ALL_LEVELS = False

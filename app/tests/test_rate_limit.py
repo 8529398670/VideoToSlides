@@ -71,6 +71,12 @@ class BudgetTest(unittest.TestCase):
             ("POST", "/API/Login/"): BUDGET_SIGN_IN,
             ("GET", "/API/owner/logs/days/2026.11"): BUDGET_GENERAL,
             ("GET", "/MCP.json"): BUDGET_GENERAL,
+            ("GET", "/api/jobs/abc/thumbs/12"): BUDGET_NONE,
+            ("GET", "/api/jobs/abc/slides/3"): BUDGET_NONE,
+            ("GET", "/api/jobs/abc/frames/3"): BUDGET_NONE,
+            ("POST", "/api/jobs/abc/slides/3"): BUDGET_GENERAL,
+            ("POST", "/api/jobs/abc/slides/exclude"): BUDGET_GENERAL,
+            ("GET", "/api/jobs/abc/peek"): BUDGET_GENERAL,
         }
         for (method, path), expected in cases.items():
             with self.subTest(f"{method} {path}"):

@@ -122,6 +122,7 @@ fresh:
 undo:
   slides_reset: "reset to detected"
   slide_time: "slide moved"
+  level: "level change"
   undone: "Undone:"
   redone: "Redone:"
   nothing: ""
@@ -968,7 +969,12 @@ review:
   detect_label: "Detection"
   # {level} is a find_more.level_* name.
   detect_status: "Level: {level}"
-  hint: "Click a slide to select it (✓), Shift-click to select a range, Ctrl-click (⌘-click on a Mac) to add or remove one. Then leave the selection out of the deck, bring it back (or press X), or keep only the selection. Faded slides are left out. Changes save straight away. Double-click a slide to view it. Slides marked “Build step” are earlier stages of the slide after them (bullets still appearing), so they start out left out."
+  level_label: "Detection level"
+  # Shown beside the level slider of a video captured at every level.
+  level_ready: "Every level is ready: sliding switches at once and keeps your own choices."
+  # {level} is a find_more.level_* name; {count} the slides it keeps.
+  saved_level: "{level}: {count} slide(s). Slides you left out or brought back stay that way."
+  hint: "Click a slide to select or unselect it (✓), Shift-click to add a range. Clicking never clears the rest of the selection; Escape or Select none does. Then leave the selection out of the deck, bring it back (or press X), or keep only the selection. Faded slides are left out. Changes save straight away. Double-click a slide to view it. Slides marked “Build step” are earlier stages of the slide after them (bullets still appearing), so they start out left out."
   grid_label: "Slides"
   # {count} slides selected.
   selected: "{count} selected"
@@ -1088,6 +1094,12 @@ find_more:
   estimate: "{count} capture(s) with this setting ({now} now), before duplicates and build steps are taken out."
   no_estimate: "No estimate for this video: it was processed before scans were kept. Applying runs the whole video again."
   reset_note: "Your left-out slides start over; the crop is kept. This skips the download and the scan, so it's quick."
+  all_levels: "Prepare every level in this run"
+  all_levels_help: "Grabs frames for Strict through Loose at once, so this run takes longer. Afterwards, changing the level (here or with the slider in Review) is instant and keeps your choices."
+  # {count} slides the level keeps; {now} how many are shown now.
+  exact: "{count} slide(s) at this level ({now} now). Every level is ready, so switching is instant."
+  switch_note: "Switching keeps the slides you left out or brought back, and the crop."
+  switch_button: "Switch level"
   apply_button: "Find slides"
   cancel_button: "Cancel"
 
@@ -1252,6 +1264,9 @@ app_settings:
     min_slide_sec:
       label: "Transition burst (s)"
       help: "Cuts closer than this are one transition (dissolve, wipe, animation); only its settled end is kept."
+    all_levels:
+      label: "Prepare every level"
+      help: "Capture slides for Strict, Normal, Relaxed and Loose in one run. The first run grabs more frames, but switching level in Review is then instant and keeps your choices."
     capture_pre_cut_sec:
       label: "Capture before next change (s)"
       help: "Each slide is captured this long before the next change, when every animated bullet has appeared."

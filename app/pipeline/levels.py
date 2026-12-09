@@ -27,6 +27,9 @@ from app.pipeline import tunables as T
 
 STRICT, DEFAULT, RELAXED, LOOSE, INTERVAL = "strict", "default", "relaxed", "loose", "interval"
 LEVELS = (STRICT, DEFAULT, RELAXED, LOOSE, INTERVAL)
+# The levels an "all levels" run prepares at once (see runner.py), from the
+# fewest slides to the most. "interval" is not one: it ignores the detector.
+LADDER = (STRICT, DEFAULT, RELAXED, LOOSE)
 INTERVAL_MIN_SEC, INTERVAL_MAX_SEC, INTERVAL_DEFAULT_SEC = 2.0, 120.0, 10.0
 
 # knob -> (tunables attribute, type, lowest, highest)
@@ -140,6 +143,16 @@ def resolve(choice: dict[str, Any] | None) -> dict[str, Any]:
     return values
 
 
+def level_of(choice: dict[str, Any] | None) -> str:
+    return (choice or {}).get("level", DEFAULT)
+
+
+def is_plain(choice: dict[str, Any] | None) -> bool:
+    """A level on the ladder with no knobs pinned: one an "all levels" run
+    prepares, so a job that has them can switch to it without running."""
+    return level_of(choice) in LADDER and not (choice or {}).get("knobs")
+
+
 def interval_of(choice: dict[str, Any] | None) -> float | None:
     if not choice or choice.get("level") != INTERVAL:
         return None
@@ -148,7 +161,14 @@ def interval_of(choice: dict[str, Any] | None) -> float | None:
 
 def apply(choice: dict[str, Any] | None) -> None:
     """Set the tunables for this choice -- in a worker, which handles one job."""
-    for knob, value in resolve(choice).items():
+    set_values(resolve(choice))
+
+
+def set_values(values: dict[str, Any]) -> None:
+    """Set the tunables to knob values resolve() worked out. Resolve every
+    level first and then set them one after another: resolve() reads the
+    tunables, so resolving after a set would scale the last level's values."""
+    for knob, value in values.items():
         setattr(T, KNOBS[knob][0], value)
 
 

@@ -395,12 +395,15 @@ class Redetect(JobPath):
         description="How hard to look: strict finds fewer slides, relaxed and loose more; interval captures every interval_sec seconds whatever the picture does.")] = "default"
     interval_sec: Annotated[float, Meta(ge=levels.INTERVAL_MIN_SEC, le=levels.INTERVAL_MAX_SEC, description="Seconds between captures, for level interval.")] = levels.INTERVAL_DEFAULT_SEC
     knobs: Annotated[dict[str, Any], Meta(description="Exact values that override the level: coarse_diff_thresh, gradual_min_area, min_slide_sec, max_burst_sec, noise_filter, noise_min_rate, region_min_diff.")] = {}
+    all_levels: Annotated[bool, Meta(description="Capture for every level (strict to loose) in this run, so later level changes are instant. Only for a level other than interval, with no knobs.")] = False
 
 
 @route(
     "POST /api/jobs/{job_id}/redetect", summary="Find slides again", tag=TAG, errors=(400, 404, 409),
     description="Run a finished video again with another detection level -- use it when too few (or too many) slides were found. "
-    "It reuses the saved scan, so it is much quicker than a full run. The slides are replaced, including any choices made about them; the crop is kept.",
+    "It reuses the saved scan, so it is much quicker than a full run. The slides are replaced, including any choices made about them; the crop is kept. "
+    "A video already captured at every level (all_levels) switches to strict, default, relaxed or loose at once instead, without running: "
+    "the reply then has switched: true, and slides left out or brought back by hand stay that way.",
     mcp="redetect_job", destructive=True,
 )
 def redetect(request: Request, body: Redetect) -> dict[str, Any]:
@@ -409,10 +412,17 @@ def redetect(request: Request, body: Redetect) -> dict[str, Any]:
         choice = levels.clean({"level": body.level, "interval_sec": body.interval_sec, "knobs": body.knobs})
     except levels.DetectError as failure:
         raise Refused(400, str(failure)) from None
+    plain = levels.is_plain(choice)
+    if job.all_levels and plain and job.status == jobs.STATUS_READY:
+        # Every level's slides are already here: switch, no run.
+        switched = jobs.switch_level(get_store(request), job.id, levels.level_of(choice))
+        if switched is None:
+            raise Refused(409, "a deck is being made from this video -- try again when it is done")
+        return {**switched.to_public(), "switched": True}
     if not job.can_rerun:
         raise Refused(409, "the uploaded video was not kept after processing -- upload it again"
                       if job.status in jobs.RETRYABLE_STATUSES else "only a finished, failed or cancelled job can be run again")
-    queued = jobs.redetect_job(get_store(request), job.id, choice)
+    queued = jobs.redetect_job(get_store(request), job.id, choice, all_levels=body.all_levels and plain)
     if queued is None:
         raise Refused(409, "only a finished, failed or cancelled job can be run again")
     from_thread.run_sync(get_dispatcher(request).poke)

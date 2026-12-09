@@ -27,7 +27,8 @@ from app.models import settings as settings_model
 from app.jobs import files
 from app.models import jobs
 from app.models import youtube_cookies
-from app.pipeline import probe, runner
+from app.pipeline import levels, probe, runner
+from app.pipeline import tunables as T
 from app.pipeline.probe import ProbeError
 from app.sources import youtube
 
@@ -269,12 +270,18 @@ def process(cfg: config.Config, store: db.Store, job: jobs.Job) -> None:
 
     if job.detect:
         log(job.id, f"detection: {job.detect}")
+    # Every level at once, when asked for (Find more slides) or when an
+    # admin made it the default (Settings); only a plain level can be.
+    all_levels = (job.all_levels or T.ALL_LEVELS) and levels.is_plain(job.detect)
+    if all_levels:
+        log(job.id, "capturing for every detection level")
     scan_workers, extract_workers = machine.worker_plan(cfg)
     result = runner.process_video(
         source, directory, scan_workers, extract_workers, report,
         log=lambda message: log(job.id, message),
         reuse_scan=job.reuse_scan, detect_choice=job.detect,
         full_resolution=full_resolution(cfg, store, job, full, report),
+        all_levels=all_levels,
     )
     # A crop set in Review survives running the video again.
     crop = None
@@ -286,10 +293,10 @@ def process(cfg: config.Config, store: db.Store, job: jobs.Job) -> None:
         store, job.id, result.width, result.height, result.duration_sec, result.counts,
         [
             {"n": s.n, "file": s.file, "start_sec": s.start_sec, "captured_sec": s.captured_sec,
-             "energy": s.energy, "build_step": s.build_step}
+             "energy": s.energy, "build_step": s.build_step, **({"levels": s.levels} if s.levels else {})}
             for s in result.slides
         ],
-        crop=crop, fps=capture_fps(result.fps, full),
+        crop=crop, fps=capture_fps(result.fps, full), all_levels=result.all_levels,
     )
     if not finished:
         log(job.id, "cancelled before it finished; result discarded")

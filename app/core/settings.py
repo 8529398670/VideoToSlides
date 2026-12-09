@@ -96,6 +96,7 @@ FIELDS: tuple[Field, ...] = (
     _t("gradual_min_area", "scan", "GRADUAL_MIN_AREA", "float", 0, 1, 0.01),
     _t("min_gap_sec", "scan", "MIN_GAP_SEC", "float", 0, 10, 0.1),
     _t("min_slide_sec", "scan", "MIN_SLIDE_SEC", "float", 0, 30, 0.5),
+    _t("all_levels", "scan", "ALL_LEVELS", "bool"),
     # -- detection: capture timing --
     _t("capture_pre_cut_sec", "capture", "CAPTURE_PRE_CUT_SEC", "float", 0, 10, 0.1),
     _t("capture_min_after_cut_sec", "capture", "CAPTURE_MIN_AFTER_CUT_SEC", "float", 0, 10, 0.1),
