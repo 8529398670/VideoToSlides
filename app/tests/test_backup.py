@@ -18,6 +18,7 @@ from unittest import mock
 
 from app.core import backup, config, db, encryption, instances, server_lock
 from app.models import users
+from app.models import two_factor
 from app.tests.support import new_holder
 
 
@@ -181,6 +182,25 @@ class RestoreTest(BackupTestCase):
         (staging / "manifest.json").write_text(json.dumps(raw))
         with self.assertRaisesRegex(backup.BackupError, "does not hold its database"):
             backup._read_manifest(staging)
+
+    def test_moves_an_old_backup_onto_the_current_key(self) -> None:
+        """Two-factor secret included, so secret.key itself never changes.
+        Each instance moves from its old root to its new one."""
+        user = users.create_user(self.store, "Second factor", users.ROLE_USER)
+        secret = two_factor.start_setup(self.store, user.id)
+        made = backup.create(self.manager, self.cfg)
+        old_key = self.root / "secret.key.retired"
+        old_key.write_text(self.cfg.secret_key + "\n")
+
+        current = replace(self.cfg, secret_key=encryption.generate_key_hex())
+        result = backup.restore(current, str(made.path), key_file=str(old_key))
+        self.assertTrue(result.rekeyed)
+        store = self.open_instance(current, self.iid)
+        record = store.get(db.BUCKET_USERS, user.id)
+        self.assertEqual(encryption.xchacha_decrypt_string(encryption.subkey(store.root, encryption.PURPOSE_TOTP), record["totp_pending"]), secret)
+        self.assertEqual(self.names(current, self.other), [])
+        control = db.open_store(instances.control_path(current.app_dir), current.secret_key, True)
+        self.assertEqual(len(control.all(db.BUCKET_INSTANCES)), 2)
 
     def without_bucket(self, made: Path, bucket: str) -> Path:
         """A backup as code from before bucket existed made it: every database

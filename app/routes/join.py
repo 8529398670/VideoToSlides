@@ -151,7 +151,7 @@ async def join_claim(request: Request, body: Join) -> JOINED:
         raise Refused(404, "invite_link_invalid") from None
     except NotInviteAccountError:
         raise Refused(404, "no_such_account") from None
-    message = "signed back in through an invite link"
+    message = "invite link accepted, waiting for a code" if signed.challenge else "signed back in through an invite link"
     audit_as(request, await run(user_actor, store, user.id, "session"), KIND_AUTH, LEVEL_INFO, message, {"link_id": link.id})
     return await sign_in_response(request, signed, JoinedReply(ok=True, display_name=user.display_name), 200)  # type: ignore[return-value]
 

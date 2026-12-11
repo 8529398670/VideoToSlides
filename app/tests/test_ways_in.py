@@ -3,13 +3,20 @@ account, and what stays of it once that person loses the right. Go's twin is
 server/routes/ways_in_test.go."""
 from __future__ import annotations
 
+import time
 from typing import Any
 
+from app.core import encryption
 from app.core import logs
 from app.core.security import decrypt_cookie
 from app.models import login_tokens, sessions, users
 from app.models import api_keys
 from app.tests.route_support import RoutesTestCase, TestClient
+
+def code_for(secret: str, step_offset: int = 0) -> str:
+    step = int(time.time()) // encryption.TOTP_PERIOD_SECONDS + step_offset
+    return encryption.totp_code(secret, step)
+
 
 class WaysInTest(RoutesTestCase):
     def browser(self) -> TestClient:
@@ -102,6 +109,16 @@ class WaysInTest(RoutesTestCase):
             status, reply = self.send(alice, "/api/account/login-link")
             self.assertEqual(status, 200, reply)
             self.assertEqual(self.redeem(self.browser(), reply["login_path"])[0], 200)
+            # Through a two-factor code, the finished sign-in says it too.
+            secret = self.send(alice, "/api/account/two-factor/start")[1]["secret"]
+            self.assertEqual(self.send(alice, "/api/account/two-factor/confirm", code=code_for(secret))[0], 200)
+            reply = self.send(self.owner_cookie, self.user_path(self.user.id, "reissue-login"))[1]
+            later = self.browser()
+            status, reply = self.redeem(later, reply["login_path"])
+            self.assertEqual(status, 200, reply)
+            status, reply = self.call("POST", "/api/login/two-factor", body={"challenge": reply["challenge"], "code": code_for(secret, 1)}, client=later)
+            self.assertEqual(status, 200, reply)
+            self.assertEqual((reply, self.session_of(later).issued_by), ({"ok": True}, self.owner.id))
         logger = self.instance_log()
         entries, _ = logger.read_day(logger.today(), logs.Query("kind:auth"))
         mine = [entry for entry in entries if entry.get("actor", {}).get("user_id") == self.user.id]
@@ -109,6 +126,8 @@ class WaysInTest(RoutesTestCase):
         plain = [entry for entry in mine if entry.get("msg") == "signed in with a login link"]
         self.assertEqual([entry.get("detail") for entry in issued], [{"issued_by": self.owner.id}])
         self.assertEqual([entry.get("detail") for entry in plain], [None, None])
+        coded = [entry for entry in mine if entry.get("msg") == f"signed in with a two-factor code, through a link issued by {self.owner.display_name}"]
+        self.assertEqual([entry.get("detail") for entry in coded], [{"issued_by": self.owner.id}])
 
     def session_of(self, client: TestClient) -> Any:
         """The session record behind a browser's cookie."""

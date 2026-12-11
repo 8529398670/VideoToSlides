@@ -92,6 +92,12 @@ const Api = {
     return this.request( "/api/login" , { method: "POST" , body: { credential: credential } } );
   },
 
+  // Signing in by password, and giving the code an account with two-factor
+  // on is asked for. No session yet, so the same rule as login().
+  finishSignIn( challenge , code ) {
+    return this.request( "/api/login/two-factor" , { method: "POST" , body: { challenge: challenge , code: code } } );
+  },
+
   // Invite links: no session yet either, so the same JSON-body rule as
   // login() applies. The credential always goes in the body.
   joinInfo( credential )                { return this.request( "/api/join/info" , { method: "POST" , body: { credential: credential } } ); },
@@ -119,6 +125,9 @@ const Api = {
   // The themes everyone without their own list sees; null is the built-in ones.
   themeDefaults()              { return this.request( "/api/admin/theme-defaults" ); },
   setThemeDefaults( themes , builtins ) { return this.post( "/api/admin/theme-defaults" , { themes: themes , builtins: builtins || 0 } ); },
+  startTwoFactor()             { return this.post( "/api/account/two-factor/start" ); },
+  confirmTwoFactor( code )     { return this.post( "/api/account/two-factor/confirm" , { code: code } ); },
+  disableTwoFactor( code )     { return this.post( "/api/account/two-factor/disable" , { code: code } ); },
   // options is LoginLinks.body: how often and how long the link works.
   createMyLoginLink( options ) { return this.post( "/api/account/login-link" , options ); },
   cancelMyLoginLink()          { return this.post( "/api/account/login-link/cancel" ); },
@@ -139,6 +148,7 @@ const Api = {
   setDisabled( userId , flag ) { return this.post( "/api/admin/users/" + userId + "/disabled" , { disabled: flag } ); },
   revokeAccess( userId )       { return this.post( "/api/admin/users/" + userId + "/revoke-access" ); },
   deleteUser( userId )         { return this.post( "/api/admin/users/" + userId + "/delete" ); },
+  resetTwoFactor( userId )     { return this.post( "/api/admin/users/" + userId + "/reset-two-factor" ); },
   listInvites( offset , params ) { return this.request( "/api/admin/invite-links" + this.query( { offset: offset , ...params } ) ); },
   createInvite( label , maxUses , days , role ) {
     return this.post( "/api/admin/invite-links" , { label: label , max_uses: maxUses , days: days , role: role || "user" } );

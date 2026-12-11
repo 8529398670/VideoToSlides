@@ -18,6 +18,7 @@ from app.core import config, config_secret, db, encryption, instances, rotate, s
 from app.core import backup
 from app.core import logs
 from app.models import users
+from app.models import two_factor
 from app.tests.support import pin_switches
 
 
@@ -50,6 +51,8 @@ class Deployment:
                 with manager.borrow(iid) as store:
                     user = users.create_user(store, "Second factor" if index == 0 else "Other", users.ROLE_USER)
                     self.users.append(user.id)
+                    if index == 0:
+                        self.secret = two_factor.start_setup(store, user.id)
         finally:
             manager.close()
         self.user = types.SimpleNamespace(id=self.users[0])
@@ -80,6 +83,8 @@ class Deployment:
                 test.assertEqual(store.root, instances.root(cfg.secret_key, iid))
                 record = store.get(db.BUCKET_USERS, self.users[index])
                 test.assertIsNotNone(record, f"the key does not open instance {iid}")
+                if index == 0:
+                    test.assertEqual(encryption.xchacha_decrypt_string(encryption.subkey(store.root, encryption.PURPOSE_TOTP), record["totp_pending"]), self.secret)
         reader = logs.Logger(cfg.logs, cfg.secret_key, cfg.encrypt_at_rest)
         for day, wanted in (("2026-11-01", "plain day"), ("2026-10-31", "gzipped day")):
             records, _ = reader.read_day(day, logs.Query(""), -1, 10)

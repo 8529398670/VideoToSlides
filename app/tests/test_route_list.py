@@ -11,6 +11,8 @@ from app.apidocs import ADMIN, PUBLIC
 from app.apidocs.route import Reply, declared_of, route
 from app.core.security import RequireAdmin
 from app.routes import _ambiguous, _order, admin, declared_routes, guards_of, meta
+from app.routes import RequireTwoFactor, two_factor
+from app.routes.auth import SameOriginLogin
 
 
 class Nothing(Reply):
@@ -48,6 +50,8 @@ class RouteListTest(unittest.TestCase):
         cases = [
             (admin.list_users, (RequireAdmin,)),
             (meta.get_health, ()),
+            (admin.reset_two_factor, (RequireTwoFactor, RequireAdmin)),
+            (two_factor.finish_sign_in, (SameOriginLogin,)),
         ]
         for endpoint, guards in cases:
             with self.subTest(endpoint.__name__):

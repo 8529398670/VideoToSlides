@@ -67,6 +67,7 @@ class BudgetTest(unittest.TestCase):
             ("GET", "/login/abc.def"): BUDGET_GENERAL,
             ("GET", "/join/abc.def"): BUDGET_GENERAL,
             ("POST", "/api/login"): BUDGET_SIGN_IN,
+            ("POST", "/api/login/two-factor"): BUDGET_SIGN_IN,
             ("POST", "/api/join/create"): BUDGET_SIGN_IN,
             ("POST", "/API/Login/"): BUDGET_SIGN_IN,
             ("GET", "/API/owner/logs/days/2026.11"): BUDGET_GENERAL,

@@ -158,6 +158,7 @@ class AuthSection:
     multi_use_login_token_ttl_seconds: int
     api_keys: bool
     api_key_ttl_seconds: int
+    two_factor: bool
     invite_links: bool
 
 
@@ -405,6 +406,8 @@ class Config:
     # forgotten key eventually stops being a live credential.
     api_key_ttl_seconds: int
 
+    # Whether 2FA is offered and asked for. Off keeps the secrets, the same way.
+    two_factor_enabled: bool
     # Whether /join and every invite route answer, and whether a PIN can be
     # set. Off keeps the links and PINs, the same way.
     invite_links_enabled: bool
@@ -1214,6 +1217,7 @@ def build_config(file: File, path: Path, paths: "Paths", secret_key: str) -> Con
         login_token_ttl_seconds=file.auth.login_token_ttl_seconds,
         multi_use_login_token_ttl_seconds=file.auth.multi_use_login_token_ttl_seconds,
         api_keys_enabled=file.auth.api_keys,
+        two_factor_enabled=file.auth.two_factor,
         invite_links_enabled=file.auth.invite_links,
         api_key_ttl_seconds=file.auth.api_key_ttl_seconds,
         secret_key=secret_key,

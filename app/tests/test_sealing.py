@@ -63,6 +63,7 @@ class SealingTest(unittest.TestCase):
         self.assertFalse(db.sealed_the_old_way(self.path))
         db.check_file(self.path, self.key, True)
         totp_key = encryption.subkey(self.key, encryption.PURPOSE_TOTP)
+        self.assertEqual(encryption.xchacha_decrypt_string(totp_key, got["totp_secret"]), secret)
 
     def test_a_value_sealed_for_one_purpose_does_not_open_for_another(self) -> None:
         """A session cookie is not a log line, and neither opens with

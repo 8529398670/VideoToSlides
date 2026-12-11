@@ -155,6 +155,10 @@ const App = {
       button.disabled = true;
       try {
         const result = await Api.login( this.loginCredential() );
+        if ( result.two_factor ) {
+          TwoFactor.ask( result.challenge );
+          return;
+        }
         // replace, not assign: the link should not stay in the back button.
         window.location.replace( "/" );
       } catch ( error ) {
@@ -224,6 +228,7 @@ const App = {
     // that knows the API keys card and screen exist.
     Track.init( me );
     Pin.init( me );
+    TwoFactor.init( me );
     Fresh.init( me );
     Live.init( me );
     // Side by side: the wait is the slowest screen, not all of them added up.
@@ -587,6 +592,23 @@ const App = {
         } },
       } );
 
+      // Only for someone who lost their phone and recovery codes. Who may
+      // reset whom follows the delete rules; the owner's is shell-only.
+      const canReset = user.two_factor && !isProtected && App.mayManage( user );
+      const resetButton = !canReset ? null : Dom.el( "button" , {
+        class: "btn btn-sm btn-outline-danger",
+        text: I18n.get( "admin.reset_two_factor_button" ),
+        on: { click: async function () {
+          const question = I18n.get( "admin.reset_two_factor_confirm" ).replace( "{name}" , user.display_name );
+          if ( !( await Dom.confirm( question ) ) ) return;
+          try {
+            await Api.resetTwoFactor( user.id );
+            await App.refreshUsers();
+            Dom.toast( I18n.get( "admin.two_factor_reset_toast" ).replace( "{name}" , () => user.display_name ) , "ok" );
+          } catch ( error ) { App.showError( error.message ); }
+        } },
+      } );
+
       // Where they are signed in, on the server's ladder: nobody else sees the
       // owner's, and only the owner sees another admin's.
       const seesSessions = user.id === App.currentUser.id || App.mayManage( user );
@@ -600,6 +622,7 @@ const App = {
       // Built with createElement + textContent, never an HTML string: a
       // display name is user-controlled input.
       const status = [ Dom.badge( I18n.get( statusKey ) , statusTone ) ];
+      if ( user.two_factor ) status.push( Dom.el( "span" , { class: "ms-1" , children: [ Dom.badge( I18n.get( "admin.two_factor_badge" ) , "secondary" ) ] } ) );
       if ( user.kind === "service" ) status.push( Dom.el( "span" , { class: "ms-1" , children: [ Dom.badge( I18n.get( "admin.service_badge" ) , "info" ) ] } ) );
       if ( user.expires_at && !user.expired ) status.push( Dom.el( "div" , { class: "small text-body-secondary" , text: I18n.get( "admin.expires_note" ).replace( "{date}" , () => new Date( user.expires_at ).toLocaleString() ) } ) );
       if ( user.login_link ) status.push( Dom.el( "div" , { class: "small text-body-secondary" , text: LoginLinks.live( user.login_link , "live" ) } ) );
@@ -614,6 +637,7 @@ const App = {
             reissueButton,
             cancelLinkButton,
             sessionsButton,
+            resetButton,
             revokeButton,
             toggleButton,
             deleteButton,

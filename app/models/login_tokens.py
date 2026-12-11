@@ -25,6 +25,7 @@ from datetime import datetime, timedelta
 
 from app.core import encryption
 from app.core.db import BUCKET_LOGIN_TOKENS, BUCKET_SESSIONS, BUCKET_USERS, Record, Store, Transaction
+from app.core.db import BUCKET_SIGN_IN_CHALLENGES
 from app.models import from_iso, to_iso, utc_now
 from app.models.sessions import join_credential, split_credential
 from app.models.sign_in import SignIn, SignInRules, start_sign_in_tx
@@ -409,6 +410,7 @@ def void_links_minted_by_key(tx: Transaction, key_id: str) -> int:
         lambda _key, record: record.get("minted_by_key") == key_id and LoginToken.from_record(record).usable(),
     )
     voided += tx.delete_where(BUCKET_SESSIONS, lambda _key, record: record.get("minted_by_key") == key_id)
+    voided += tx.delete_where(BUCKET_SIGN_IN_CHALLENGES, lambda _key, record: record.get("minted_by_key") == key_id)
     from app.models import invite_links
 
     voided += invite_links.revoke_invite_links_minted_by_key(tx, key_id)

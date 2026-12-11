@@ -42,6 +42,7 @@ ACTIONS = [
     Action("cancel login link", "POST", "/cancel-login-link", lambda target: {}),
     Action("expiry", "POST", "/expiry", lambda target: {"expires_at": to_iso(utc_now() + timedelta(hours=48))}),
     Action("role down", "POST", "/role", lambda target: {"role": role_below(target)}),
+    Action("reset two-factor", "POST", "/reset-two-factor", lambda target: {}),
     Action("sessions", "GET", "/sessions", None),
 ]
 

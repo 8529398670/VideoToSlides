@@ -3,6 +3,7 @@ notes the device, the list shows only your own and nothing secret, and signing
 another device out is checked against who is asking."""
 from __future__ import annotations
 
+import time
 import unittest
 from datetime import timedelta
 from unittest import mock
@@ -164,6 +165,7 @@ class TouchTest(RoutesTestCase):
 
 class CaptureTest(RoutesTestCase):
     config_changes: dict = {}
+    config_changes["two_factor_enabled"] = True
 
     def new_client(self) -> TestClient:
         return TestClient(self.app, base_url="https://testserver", headers={"user-agent": BROWSER})
@@ -184,6 +186,24 @@ class CaptureTest(RoutesTestCase):
 
     def test_a_login_link(self) -> None:
         self.assert_captured(self.sign_in(self.user.id))
+
+    def test_two_factor(self) -> None:
+        client = self.sign_in(self.user.id)
+        token = client.get("/api/me").json()["csrf_token"]
+        secret = client.post("/api/account/two-factor/start", json={"csrf_token": token}).json()["secret"]
+        code = encryption.totp_code(secret, int(time.time()) // encryption.TOTP_PERIOD_SECONDS)
+        self.assertEqual(client.post("/api/account/two-factor/confirm", json={"code": code, "csrf_token": token}).status_code, 200)
+
+        fresh = self.new_client()
+        credential = login_tokens.issue_login_token(self.store, self.user.id, 600)
+        challenge = fresh.post("/api/login", json={"credential": credential}).json()["challenge"]
+        # The session only exists once the code is given, so this is the step
+        # that has to capture. The code that confirmed setup cannot be used
+        # again; the next window's is accepted.
+        next_code = encryption.totp_code(secret, int(time.time()) // encryption.TOTP_PERIOD_SECONDS + 1)
+        response = fresh.post("/api/login/two-factor", json={"challenge": challenge, "code": next_code})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assert_captured(fresh)
 
     def test_an_invite_link(self) -> None:
         link, _ = invite_links.issue_invite_link(self.store, "Group", 5, timedelta(days=1), self.owner.id)

@@ -51,6 +51,7 @@ ALWAYS = frozenset({
     "/api/me",
     "/api/logout",
     "/api/login",
+    "/api/login/two-factor",
 })
 
 

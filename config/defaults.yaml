@@ -210,6 +210,14 @@ auth:
   # expires has to be asked for (expires_in_days: 0, or `--days 0`). [live]
   api_key_ttl_seconds: 7776000     # 90 days
 
+  # Two-factor sign-in with an authenticator app, which each person turns on
+  # for themselves. It is asked for on every browser sign-in -- password,
+  # login link, and invite link -- never for an API key. false stops offering
+  # it and stops asking for it, so accounts that turned it on then sign in
+  # without a code; the secrets stay, so switching it back on restores them.
+  # [live]
+  two_factor: true
+
   # Invite links: one link a whole group can join through, and the PINs that
   # guard a name on it. false hides the Invite links and PIN screens and makes
   # /join and every invite route answer 404, so a link already handed out stops

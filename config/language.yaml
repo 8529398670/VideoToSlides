@@ -398,6 +398,32 @@ sessions:
   # Empty this string to stop asking for confirmation.
   revoke_others_confirm: "Sign out every device but this one? They will need a new way in."
 
+# The two-factor card on Account, and the step every sign-in shows on an account with
+# it on.
+two_factor:
+  copy_secret_button: "Copy"
+  download_button: "Download"
+  recovery_filename: "recovery-codes.txt"
+  heading: "Two-factor sign-in"
+  description: "Ask for a code from an authenticator app every time you sign in in a browser, whichever way you sign in. API keys are not affected."
+  status_on: "On"
+  status_off: "Off"
+  start_button: "Set up"
+  setup_scan: "Scan this with your authenticator app."
+  setup_manual: "Or enter this key by hand:"
+  setup_code_label: "The 6-digit code it shows"
+  confirm_button: "Turn on"
+  recovery_notice: "Save these recovery codes somewhere safe. Each one works once, in place of a code, if you lose your phone. They are shown only now."
+  copy_button: "Copy"
+  done_button: "Done"
+  disable_button: "Turn off"
+  code_label: "Code from your app, or a recovery code"
+  step_heading: "Enter your code"
+  step_body: "This account has two-factor sign-in on. Enter the code from your authenticator app, or a recovery code."
+  step_button: "Sign in"
+  # Shown on Account to the owner inside an instance, which has no two-factor of its own.
+  seat_note: "You are in this instance as its owner. Your two-factor sign-in is on your own account: choose Back to Instances, then Account."
+
 admin:
   empty: "No one to show."
   search_label: "Search by name"
@@ -426,6 +452,7 @@ admin:
   status_expired: "expired"
   # {date} is when the account stops working.
   expires_note: "Account expires {date}"
+  two_factor_badge: "2FA"
   service_badge: "Service"
   reissue_button: "New link"
   # The New link dialog: its heading, and the line under the choices.
@@ -436,6 +463,9 @@ admin:
   revoke_button: "Revoke access"
   # {name} is replaced with the account's display name.
   revoke_confirm: "End every session, login link and API key that {name} has? The account stays enabled; send them a new link to let them back in."
+  reset_two_factor_button: "Reset 2FA"
+  # {name} is replaced with the account's display name.
+  reset_two_factor_confirm: "Turn off two-factor sign-in for {name}? Do this only if you are sure it is them asking."
   make_admin_confirm: "Make {name} an admin? They can then manage accounts. This signs them out everywhere and stops their login link, so send them a new link. They can no longer sign in through an invite link."
   make_instance_admin_confirm: "Make {name} an instance admin? They can then manage every account here, admins included. This signs them out everywhere, so send them a new link."
   make_user_confirm: "Take admin rights from {name}? It applies at once. Their admin API keys drop to user level, and invite links they made stop working until they are an admin again."
@@ -450,6 +480,7 @@ admin:
   # Shown once it is done. {name} as above. Empty either to switch it off.
   disabled_toast: "{name} disabled"
   revoked_toast: "{name} is signed out everywhere, and their links and keys have stopped working."
+  two_factor_reset_toast: "Two-factor sign-in reset for {name}."
   enabled_toast: "{name} enabled. They may need a new link to sign in."
   enable_button: "Enable"
   delete_button: "Delete"
@@ -879,6 +910,12 @@ errors:
   # The Logs screen's names for addresses.
   bad_ip_target: "That is not an address or a range. Try 10.0.0.5 or 10.0.0.0/24."
   bad_ip_name: "A name is 1 to 80 characters."
+  # And the ones password and two-factor sign-in answer with.
+  two_factor_wrong: "That code is not right."
+  two_factor_locked: "Too many wrong codes. Try again in 15 minutes."
+  two_factor_on: "Two-factor sign-in is already on."
+  two_factor_off: "Two-factor sign-in is not on."
+  challenge_invalid: "That sign-in has expired. Start again."
   logs_today: "Today's log is still being written, so it cannot be deleted."
   # The Settings screen's save, by code.
   settings_changed: "config.yaml was changed while you were editing. Reload from file to see it."

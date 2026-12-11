@@ -5,6 +5,6 @@ commit: 4654b86258d2b1b696eae992e72892673576f3b3
 project_name: "VideoToSlides"
 slug: videotoslides
 port: 8000
-features: [api_keys, invite_links, mcp, metrics, backups]
-pruned: [files, passwords, two_factor, webhooks]
+features: [api_keys, invite_links, mcp, metrics, backups, two_factor]
+pruned: [files, passwords, webhooks]
 skipped: [edit-webhooks, files, passwords, rename-files, two_factor, webhooks]

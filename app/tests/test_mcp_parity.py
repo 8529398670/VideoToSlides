@@ -46,6 +46,7 @@ class MCPParity(RoutesTestCase):
         "mcp_enabled": True,
         "api_keys_enabled": True,
         "invite_links_enabled": True,
+        "two_factor_enabled": True,
         "metrics_enabled": True,
     }
 

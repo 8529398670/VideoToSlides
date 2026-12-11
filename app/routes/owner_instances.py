@@ -29,14 +29,17 @@ from app.apidocs import Request as RequestType
 from app.core import instance_export, instances
 from app.core.db import Store
 from app.core.error_codes import CODE_CONFLICT, CODE_INSTANCE_OFFLINE, CODE_INSTANCE_PURGED, CODE_NOT_FOUND
+from app.core.error_codes import CODE_TWO_FACTOR_NEEDED
 from app.core.logs import KIND_ADMIN, KIND_AUTH
 from app.core.security import RequireControl, RequireOwnerOrControlKey, actor_from, in_control, is_control_key, manager_from
 from app.models import login_tokens, users
+from app.models import two_factor
 from app.models.credentials import OwnerProtectedError, SelfRoleError, ServiceAccountError, set_user_role
 from app.models import portal
 from app.routes.api_keys import NewAPIKey, api_key_row
 from app.routes.admin import LoginLinkReply, OkReply, UserRow, link_reply, user_rows
 from app.routes.helpers import DateTime, Refused, get_config, refuse_key_born, service_account_refusal
+from app.routes.helpers import two_factor_off_hint
 from app.routes.logs import audit
 
 log = logging.getLogger(__name__)
@@ -176,6 +179,8 @@ def create_instance(request: Request, body: CreateInstance) -> CreatedInstanceRe
     if not users.valid_display_name(admin_name):
         raise Refused(400, "admin_name must be 1-80 characters")
     manager = manager_from(request)
+    if get_config(request).instances.owner_two_factor_required and len(manager.list()) > 0 and not control_owner_two_factor_on(request):
+        raise Refused(403, "turn two-factor sign-in on for your account before making a second instance" + two_factor_off_hint(request), code=CODE_TWO_FACTOR_NEEDED)
     try:
         instance = manager.create(body.name)
     except instances.BadName as refusal:
@@ -210,6 +215,15 @@ def portal_key_in(request: Request, store: Store) -> NewAPIKey:
         ttl_seconds = max(1, int((caller.api_key.expires_at - datetime.now(timezone.utc)).total_seconds()))
     credential, key, user = portal.connect_portal_from_control(store, caller.user.display_name, ttl_seconds)
     return NewAPIKey(**msgspec.structs.asdict(api_key_row(key, user.display_name)), credential=credential)
+
+
+def control_owner_two_factor_on(request: Request) -> bool:
+    """Whether the control owner has two-factor sign-in on (INST-23): the
+    caller is either that owner or a control key."""
+    control = manager_from(request).control
+    owner_id = users.get_owner_id(control)
+    owner = users.get_user(control, owner_id) if owner_id is not None else None
+    return owner is not None and two_factor.is_on(owner)
 
 
 

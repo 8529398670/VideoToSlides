@@ -18,6 +18,8 @@ from app.models import login_tokens
 from app.models.sign_in import SignInRules
 from app.models import users
 from app.models import api_keys
+from app.routes import two_factor as two_factor_routes
+from app.models.attempts import MAX_FAILURES, AttemptGuard
 from app.tests.route_support import RoutesTestCase, TestClient
 
 
@@ -47,6 +49,22 @@ class OwnerInstancesTest(RoutesTestCase):
             self.assertEqual(self.get(claire, path)[0], 404, f"{path} from control")
         status, me = self.get(claire, "/api/me")
         self.assertEqual((status, me["owner"]), (200, True), me)
+
+    def test_a_second_instance_needs_the_owners_two_factor(self) -> None:
+        claire = self.claire()
+        self.set_config(instances=replace(self.holder.get().instances, owner_two_factor_required=True))
+        status, reply = self.send(claire, "/api/owner/instances", name="North")
+        self.assertEqual((status, reply.get("code")), (403, "two_factor_needed"), reply)
+        self.assertNotIn("Settings", str(reply), reply)
+        # With two-factor switched off the owner cannot turn it on, so the
+        # refusal says where to switch it on.
+        self.set_config(two_factor_enabled=False)
+        status, reply = self.send(claire, "/api/owner/instances", name="North")
+        self.assertEqual(status, 403, reply)
+        self.assertIn("switch two_factor on in Settings", str(reply), reply)
+        self.set_config(two_factor_enabled=True)
+        self.set_config(instances=replace(self.holder.get().instances, owner_two_factor_required=False))
+        self.check_a_second_instance(claire)
 
     def test_a_second_instance_is_made_with_its_first_instance_admin(self) -> None:
         self.check_a_second_instance(self.claire())
@@ -121,6 +139,28 @@ class OwnerInstancesTest(RoutesTestCase):
         second = self.call("POST", "/api/login", body={"credential": unknown}, client=self.browser())
         self.assertEqual(first, second)
 
+    def test_guess_limits_are_per_instance(self) -> None:
+        """Guess limits count per instance: account ids repeat across
+        instances."""
+        other, _, _ = self.second_instance()
+
+        def key(scope: str, user_id: int):
+            request = Request({"type": "http", "headers": []})
+            request.state.binding = security.Binding()
+            request.state.binding.scope, request.state.binding.store = scope, self.store
+            return security.account_key(request, user_id)
+
+        guard = AttemptGuard()
+        two_factor_routes.CODES = guard
+        self.addCleanup(setattr, two_factor_routes, "CODES", AttemptGuard())
+        ours, theirs = key(self.iid, 2), key(other.iid, 2)
+        for _ in range(MAX_FAILURES + 1):
+            attempt = guard.reserve(ours)
+            if attempt is not None:
+                with attempt:
+                    attempt.failed()
+        self.assertIsNotNone(guard.reserve(theirs), "locking out an account locked out the same id in another instance")
+
     def test_an_instance_stops_at_its_account_limit(self) -> None:
         """An instance at its max_accounts takes no more; the seat does not
         count."""
@@ -192,6 +232,23 @@ class OwnerInstancesTest(RoutesTestCase):
         # nothing either.
         own, _ = api_keys.issue_api_key(self.control, self.control_owner.id, "mine", users.ROLE_ADMIN, 3600)
         self.assertEqual(self.call("GET", "/api/owner/instances", key=own)[0], 404, "the owner's own key listed instances")
+
+    def test_a_control_key_waits_for_the_owners_two_factor(self) -> None:
+        """Connecting the portal in control, and a second instance made by its
+        key, both wait for the owner's two-factor (spec INST-23)."""
+        claire = self.claire()
+        required = replace(self.holder.get().instances, owner_two_factor_required=True)
+        self.set_config(instances=required)
+        status, reply = self.send(claire, "/api/owner/portal/connect", days=30)
+        self.assertEqual((status, reply.get("code")), (403, "two_factor_needed"), reply)
+        self.set_config(instances=replace(required, owner_two_factor_required=False))
+        _, connected = self.send(claire, "/api/owner/portal/connect", days=30)
+        self.set_config(instances=required)
+        status, reply = self.call("POST", "/api/owner/instances", key=connected["credential"], body={"name": "North"})
+        self.assertEqual((status, reply.get("code")), (403, "two_factor_needed"), reply)
+        # Inside an instance, Connect is as before instances: no two-factor asked.
+        status, reply = self.send(self.sign_in(self.owner.id), "/api/owner/portal/connect", days=30)
+        self.assertEqual(status, 201, reply)
 
 
 

@@ -22,6 +22,7 @@ from app.models import api_keys
 from app.models import pins
 from app.models import themes
 from app.pipeline.tunables import VIDEO_EXTENSIONS
+from app.models import two_factor
 from app.routes.api_docs_md import api_doc_url
 from app.routes.api_docs_md import mcp_doc_url
 from app.routes.admin import CancelLoginLinkReply, DisplayName, ExpiresInMinutes, LoginLink, LoginLinkReply, MaxUses, OkReply, RenameUserReply, link_options, link_reply
@@ -91,6 +92,8 @@ class Me(Reply, kw_only=True):
     themes_builtins: Annotated[int, Meta(description="Which built-in themes that list has seen (see builtins on POST /api/account/themes).", extra_json_schema={"x-feature": "appearance"})]
     theme_id: Annotated[str, Meta(description="The theme you use. Empty: the first.", extra_json_schema={"x-feature": "appearance"})]
     has_pin: Annotated[bool, Meta(extra_json_schema={"x-feature": "invite_links"})]
+    two_factor: Annotated[bool, Meta(extra_json_schema={"x-feature": "two_factor"})]
+    two_factor_enabled: Annotated[bool, Meta(extra_json_schema={"x-feature": "two_factor"})]
     auth: str
     api_keys_enabled: Annotated[bool, Meta(extra_json_schema={"x-feature": "api_keys"})]
     mcp_enabled: Annotated[bool, Meta(description="server.mcp: whether POST /mcp answers.", extra_json_schema={"x-feature": "mcp"})]
@@ -159,6 +162,8 @@ def me(request: Request) -> Me:
         themes_builtins=themes_builtins,
         theme_id=actor.user.theme_id,
         has_pin=pins.has_pin(actor.user),
+        two_factor=two_factor.is_on(actor.user),
+        two_factor_enabled=cfg.two_factor_enabled,
         auth=actor.method,
         api_keys_enabled=cfg.api_keys_enabled,
         mcp_enabled=cfg.mcp_enabled,

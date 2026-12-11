@@ -30,10 +30,12 @@ from anyio import from_thread
 from app.core.security import actor_from
 from app.models import credentials, from_iso, jobs, login_tokens, to_iso, users, utc_now
 from app.models import api_keys
+from app.models import two_factor
 from app.routes.helpers import DateTime, Dir, Page, Paged, Refused, act_on_refusals, get_config, get_dispatcher, get_store, service_account_refusal, sorted_page
 from app.routes.instance_limits import account_room
 from app.routes.logs import audit
 from app.routes.mcp_tools_accounts import with_login_url
+from app.routes.mcp_tools_accounts import two_factor_on
 
 # The two things every route that mints a login link may ask for, both
 # optional (see login_tokens.resolve_link).
@@ -90,6 +92,7 @@ class UserRow(Reply):
     expired: Annotated[bool, Meta(description="Whether expires_at has passed.")]
     owner: bool
     kind: Annotated[Literal["person", "service", "owner"], Meta(description="person; service for an account with API keys only (ProjectPortal's own); owner for the owner's own account in an instance.")]
+    two_factor: Annotated[bool, Meta(extra_json_schema={"x-feature": "two_factor"})]
     login_link: Annotated[LoginLink | None, Meta(description="The account's live login link, or null.")]
 
 
@@ -133,6 +136,7 @@ def user_rows(store: Store, query: str = "") -> list[UserRow]:
             expired=u.expired,
             owner=u.id == owner_id,
             kind=u.kind,  # type: ignore[arg-type]
+            two_factor=two_factor.is_on(u),
             login_link=msgspec.convert(links[u.id], LoginLink) if u.id in links else None,
         )
         for u in users.list_users(store)
@@ -582,5 +586,31 @@ def delete_user(request: Request, body: UserIDPath) -> DeleteUserReply:
         from_thread.run(get_dispatcher(request).cancel, get_store(request).scope, job_id)
     audit(request, KIND_ADMIN, "user deleted", {"user_id": body.user_id})
     return DeleteUserReply(ok=True, removed=msgspec.convert(removed.to_dict(), Revoked))
+
+
+@route(
+    "POST /api/admin/users/{user_id}/reset-two-factor", summary="Turn off an account's two-factor",
+    bulk=True,
+    tag="Admin", role=ADMIN, feature="two_factor",
+    description="For someone who lost both their phone and their recovery codes: switches their two-factor "
+    "sign-in off so a login link lets them in again. Only the owner resets an admin's; the owner's is reset "
+    "from a shell.",
+    mcp="admin_reset_two_factor", destructive=True, enabled=two_factor_on,
+)
+def reset_two_factor(request: Request, body: UserIDPath) -> OkReply:
+    """For someone who lost both the phone and the recovery codes. Who may
+    reset whom lives in credentials.reset_two_factor."""
+    try:
+        found = credentials.reset_two_factor(get_store(request), body.user_id, actor_from(request).user.id)
+    except credentials.SelfResetError:
+        raise Refused(400, "you cannot reset your own two-factor sign-in") from None
+    except credentials.OwnerProtectedError:
+        raise Refused(403, "the owner's two-factor sign-in can only be reset from a shell", code=CODE_OWNER_PROTECTED) from None
+    except credentials.OwnerRequiredError:
+        raise Refused(403, "only the owner can reset an admin's two-factor sign-in", code=CODE_OWNER_REQUIRED) from None
+    if not found:
+        raise Refused(404, "no such user")
+    audit(request, KIND_ADMIN, "two-factor reset", {"user_id": body.user_id})
+    return OkReply(ok=True)
 
 

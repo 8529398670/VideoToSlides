@@ -344,6 +344,7 @@ class HousekeepingTest(unittest.TestCase):
         parts = ["expired 0 accounts", "removed 0 sessions", "0 login links"]
         parts.append("0 keys")
         parts.append("0 invite links")
+        parts.append("0 challenges")
         self.assertEqual(housekeeping.purge(self.store), (", ".join(parts), ""))
 
     def test_backup_notes(self) -> None:

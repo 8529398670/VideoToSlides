@@ -20,6 +20,8 @@ from app.models.api_keys import APIKey, void_what_keys_made_tx
 from app.models.jobs import delete_user_jobs_tx
 from app.models.login_tokens import delete_login_tokens_for_user, delete_pending_login_tokens
 from app.models.sessions import destroy_sessions_for_user
+from app.models.sign_in import delete_challenges_for_user
+from app.models.two_factor import clear_record
 from app.models.users import (  # noqa: F401 -- the errors are re-exported for the routes
     CONTROL_SCOPE,
     KIND_SERVICE,
@@ -51,6 +53,14 @@ class SelfRoleError(Exception):
 
     def __init__(self) -> None:
         super().__init__("you cannot change your own role")
+
+
+class SelfResetError(Exception):
+    """Refusal for resetting your own 2FA: that would skip the code turning
+    it off asks for."""
+
+    def __init__(self) -> None:
+        super().__init__("you cannot reset your own two-factor sign-in")
 
 
 def _refuse_owner(tx: Transaction, user_id: int) -> None:
@@ -102,6 +112,7 @@ def set_user_disabled(store: Store, user_id: int, disabled: bool, actor_id: int 
         if disabled:
             destroy_sessions_for_user(tx, user_id)
             delete_pending_login_tokens(tx, user_id)
+            delete_challenges_for_user(tx, user_id)
             void_what_keys_made_tx(tx, user_id)
     return True
 
@@ -171,6 +182,7 @@ def set_user_role(store: Store, user_id: int, actor_id: int | None, role: str) -
         if is_admin_role(role):
             destroy_sessions_for_user(tx, user_id)
             delete_pending_login_tokens(tx, user_id)
+            delete_challenges_for_user(tx, user_id)
         else:
             void_what_keys_made_tx(tx, user_id)
     return True
@@ -221,6 +233,7 @@ def _revoke_all_tx(tx: Transaction, user_id: int, record: dict) -> Revoked:
         sessions=destroy_sessions_for_user(tx, user_id),
         login_links=delete_pending_login_tokens(tx, user_id),
     )
+    delete_challenges_for_user(tx, user_id)
     now = to_iso(utc_now())
     for key_id, key_record in tx.all(BUCKET_API_KEYS):
         if key_record["user_id"] == user_id and APIKey.from_record(key_record).live:
@@ -277,6 +290,7 @@ def delete_user(store: Store, user_id: int, actor_id: int | None) -> Revoked | N
         delete_user_jobs_tx(tx, user_id, actor_id)
         tx.delete(BUCKET_GOOGLE_ACCOUNTS, user_id)
         tx.delete(BUCKET_YOUTUBE_COOKIES, user_id)
+        delete_challenges_for_user(tx, user_id)
         tx.delete(BUCKET_USERS, user_id)
     return removed
 
@@ -359,3 +373,30 @@ def expire_due_accounts(store: Store) -> int:
     return expired
 
 
+def reset_two_factor(store: Store, user_id: int, actor_id: int | None) -> bool:
+    """Take 2FA off an account whose person lost both the phone and the
+    recovery codes; False if there is no such account. Sign-ins waiting on a
+    code end with it, and so does every session the account holds (S15): a
+    reset is the way back in for someone who lost their device, and the device
+    may be in someone else's hands.
+
+    actor_id is who is asking. None means the operator, through the CLI, who
+    may reset anyone: that is the way back for an owner locked out. Through
+    the web the rules are delete_user's, because this lets someone in who
+    could not get in before:
+
+    - nobody resets themselves (SelfResetError);
+    - nobody resets the owner (OwnerProtectedError);
+    - only the owner resets another admin (OwnerRequiredError)."""
+    with store.transaction() as tx:
+        record = tx.get(BUCKET_USERS, user_id)
+        if record is None:
+            return False
+        if actor_id is not None and actor_id == user_id:
+            raise SelfResetError()
+        may_act_on_tx(tx, actor_id, record)
+        clear_record(record)
+        tx.put(BUCKET_USERS, user_id, record)
+        delete_challenges_for_user(tx, user_id)
+        destroy_sessions_for_user(tx, user_id)
+    return True

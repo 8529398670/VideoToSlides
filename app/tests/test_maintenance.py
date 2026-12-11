@@ -37,6 +37,7 @@ class AllowsTest(unittest.TestCase):
             (FULL, "GET", "/api/language", True),
             (FULL, "GET", "/api/me", True),
             (FULL, "GET", "/login/abc.def", True),
+            (FULL, "POST", "/api/login/two-factor", True),
             # A spelling must not open anything, or pass for a file.
             (FULL, "GET", "/API/TEAM/", False),
             (FULL, "GET", "/API/ADMIN/USERS.JS", False),

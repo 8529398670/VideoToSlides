@@ -228,6 +228,7 @@ def static_asset(method: str, path: str) -> bool:
 # each of those calls takes a PIN or mints an account.
 SIGN_IN_PATHS = frozenset({
     "/api/login",
+    "/api/login/two-factor",
     "/api/join/info",
     "/api/join/match",
     "/api/join/claim",

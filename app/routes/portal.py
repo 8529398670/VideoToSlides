@@ -12,13 +12,16 @@ from starlette.requests import Request
 from app.apidocs import ADMIN, KEY_ONLY, OWNER, Reply, route
 from app.apidocs import Request as RequestType
 from app.core.error_codes import CODE_FORBIDDEN, CODE_OWNER_REQUIRED
+from app.core.error_codes import CODE_TWO_FACTOR_NEEDED
 from app.core.logs import KIND_ADMIN, KIND_AUTH
 from app.core.security import actor_from, in_control
 from app.models import api_keys, portal
+from app.models import two_factor
 from app.models.users import OwnerRequiredError
 from app.routes.admin import LoginLinkReply, OkReply, link_reply
 from app.routes.api_keys import APIKey, NewAPIKey, api_key_row
 from app.routes.helpers import Refused, act_on_refusals, get_config, get_store
+from app.routes.helpers import two_factor_off_hint
 from app.routes.instance_limits import account_room
 from app.routes.logs import audit
 
@@ -65,6 +68,10 @@ def connect_portal(request: Request, body: PortalConnect) -> NewAPIKey:
     """Make the service account if there is none by that name, and one more
     admin key for it that may make keys and never sign-in links."""
     actor = actor_from(request).user
+    # A key in control lists and creates instances (spec INST-33), so making
+    # one waits for the owner's two-factor, as a second instance does (INST-23).
+    if in_control(request) and get_config(request).instances.owner_two_factor_required and not two_factor.is_on(actor):
+        raise Refused(403, "turn two-factor sign-in on for your account before connecting ProjectPortal to the whole server" + two_factor_off_hint(request), code=CODE_TWO_FACTOR_NEEDED)
     account_room(request)
     try:
         credential, key, user = portal.connect_portal(get_store(request), actor.id, body.name, body.days * 24 * 60 * 60)

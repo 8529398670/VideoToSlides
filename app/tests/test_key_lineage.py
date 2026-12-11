@@ -18,6 +18,7 @@ from app.tests.route_support import RoutesTestCase
 class KeyLineage(RoutesTestCase):
     config_changes = {
         "api_keys_enabled": True,
+        "two_factor_enabled": True,
         "invite_links_enabled": True,
     }
 
@@ -94,6 +95,7 @@ class KeyLineage(RoutesTestCase):
         # What would hand out a credential nothing ties to the key is refused.
         status, reply = self.send(borrowed, f"/api/keys/{other.id}/rotate")
         self.assertEqual((status, reply.get("code")), (403, "session_only"), reply)
+        self.assertEqual(self.send(borrowed, "/api/account/two-factor/start")[0], 403)
         self.assertEqual(self.send(borrowed, "/api/account/pin", pin="482913")[0], 403)
 
         # The owner's own session still does all of it.

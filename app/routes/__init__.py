@@ -72,6 +72,7 @@ from app.routes import (
     shortcuts,
     team,
     themes,
+    two_factor,
 )
 from app.routes.api_keys import RequireAPIKeys
 from app.routes.helpers import get_config
@@ -104,6 +105,16 @@ class RequireMetrics(Guard):
         if not cfg.metrics_enabled or not cfg.api_keys_enabled:
             return not_found("not found")
         return None
+
+
+class RequireTwoFactor(Guard):
+    """The same for setting up 2FA while auth.two_factor is off. Finishing a
+    sign-in is not behind this: one already under way may as well end."""
+
+    statuses = (404,)
+
+    def refuse(self, request: Request) -> Response | None:
+        return None if get_config(request).two_factor_enabled else not_found("not found")
 
 
 class RequireInviteLinks(Guard):
@@ -150,6 +161,7 @@ MODULES = [
     shortcuts,
     team,
     themes,
+    two_factor,
     # This app's own: videos in, jobs, slides, decks, Google Slides, and its
     # Settings screen.
     app_settings,
@@ -169,6 +181,7 @@ MODULES = [
 # other guard. Go's featureGuards (server/routes/routes.go) is the same map.
 FEATURE_GUARDS: dict[str, type[Guard]] = {
     "invite_links": RequireInviteLinks,
+    "two_factor": RequireTwoFactor,
     "api_keys": RequireAPIKeys,
     "mcp": RequireMCP,
     "metrics": RequireMetrics,

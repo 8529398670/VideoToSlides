@@ -97,7 +97,7 @@ def issuer(store: Any, admin_id: int) -> tuple[str, dict[str, Any] | None]:
 
 
 def sign_in_rules(cfg: Config) -> SignInRules:
-    return SignInRules(session_ttl_seconds=cfg.session_ttl_seconds)
+    return SignInRules(session_ttl_seconds=cfg.session_ttl_seconds, two_factor=cfg.two_factor_enabled)
 
 
 async def sign_in_response(request: Request, signed: SignIn, payload: Any, status: int) -> Response:
@@ -105,6 +105,8 @@ async def sign_in_response(request: Request, signed: SignIn, payload: Any, statu
     which asks for the code, and nothing changes in this browser yet.
     Otherwise this browser switches to the new session: the one it had is
     ended server-side, not merely replaced in the cookie jar."""
+    if signed.challenge:
+        return reply_response(TwoFactorChallenge(two_factor=True, challenge=signed.challenge))
     await destroy_cookie_session(request)
     response = reply_response(payload, status)
     set_session_cookie(response, get_config(request), signed.session_credential)
@@ -162,6 +164,8 @@ async def redeem_login_link(request: Request, body: RedeemLoginLink) -> SIGN_IN:
     await run(note_legacy, manager_from(request), "link", credential)
     name, detail = await run(issuer, store, signed.issued_by)
     message = f"signed in with a link issued by {name}" if name else "signed in with a login link"
+    if signed.challenge:
+        message = "login link accepted, waiting for a code"
     audit_as(request, await run(user_actor, store, signed.user_id, "session"), KIND_AUTH, LEVEL_INFO, message, detail)
     return await sign_in_response(request, signed, SignedIn(ok=True), 200)
 

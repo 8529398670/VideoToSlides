@@ -132,6 +132,22 @@
         </div>
       </section>
 
+      <!-- Asked for during any sign-in on an account with two-factor on. See
+           two_factor.js. -->
+      <section id="two-factor-step" class="card" hidden>
+        <div class="card-body">
+          <h2 class="h4 card-title" data-i18n="two_factor.step_heading"></h2>
+          <p data-i18n="two_factor.step_body"></p>
+          <form id="two-factor-step-form" autocomplete="off">
+            <div class="mb-3">
+              <label for="two-factor-step-code" class="form-label" data-i18n="two_factor.code_label"></label>
+              <input id="two-factor-step-code" class="form-control" name="code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="24" required />
+            </div>
+            <button type="submit" class="btn btn-primary" data-i18n="two_factor.step_button"></button>
+          </form>
+        </div>
+      </section>
+
       <!-- What a login link opens. Nothing is redeemed until the button is
            pressed -- see renderLoginConfirm in app.js. -->
       <section id="login-confirm" class="card" hidden>
@@ -311,6 +327,59 @@
                   <button type="button" id="pin-clear-button" class="btn btn-outline-danger" data-i18n="pin.clear_button" hidden></button>
                 </div>
               </form>
+            </div>
+          </section>
+
+          <!-- Only while the owner has auth.two_factor on; see two_factor.js. -->
+          <section class="card" id="two-factor-panel" data-path="/account/two-factor" data-write hidden>
+            <div class="card-body">
+              <h3 class="card-title" data-i18n="two_factor.heading"></h3>
+              <p class="text-body-secondary" data-i18n="two_factor.description"></p>
+              <p><span id="two-factor-status" class="badge text-bg-secondary"></span></p>
+              <button id="two-factor-start-button" class="btn btn-primary" data-i18n="two_factor.start_button" hidden></button>
+
+              <div id="two-factor-setup" hidden>
+                <p data-i18n="two_factor.setup_scan"></p>
+                <canvas id="two-factor-qr" class="d-block img-fluid mb-3 border rounded" role="img" data-i18n-attr="aria-label:ui.qr_label"></canvas>
+                <p class="mb-1" data-i18n="two_factor.setup_manual"></p>
+                <div class="link-box mb-3">
+                  <code id="two-factor-secret"></code>
+                  <button id="two-factor-secret-copy" type="button" class="btn btn-sm btn-outline-secondary" data-i18n="two_factor.copy_secret_button"></button>
+                </div>
+                <form id="two-factor-confirm-form" autocomplete="off">
+                  <div class="mb-3">
+                    <label for="two-factor-code" class="form-label" data-i18n="two_factor.setup_code_label"></label>
+                    <input id="two-factor-code" class="form-control" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required />
+                  </div>
+                  <button type="submit" class="btn btn-primary" data-i18n="two_factor.confirm_button"></button>
+                </form>
+              </div>
+
+              <div id="two-factor-recovery" class="alert alert-info" hidden>
+                <p data-i18n="two_factor.recovery_notice"></p>
+                <pre id="two-factor-recovery-codes" class="mb-3"></pre>
+                <div class="row-actions">
+                  <button id="two-factor-recovery-copy" class="btn btn-sm btn-outline-secondary" data-i18n="two_factor.copy_button"></button>
+                  <button id="two-factor-recovery-download" class="btn btn-sm btn-outline-secondary" data-i18n="two_factor.download_button"></button>
+                  <button id="two-factor-recovery-done" class="btn btn-sm btn-primary" data-i18n="two_factor.done_button"></button>
+                </div>
+              </div>
+
+              <form id="two-factor-disable-form" autocomplete="off" hidden>
+                <div class="mb-3">
+                  <label for="two-factor-disable-code" class="form-label" data-i18n="two_factor.code_label"></label>
+                  <input id="two-factor-disable-code" class="form-control" name="code" autocomplete="one-time-code" spellcheck="false" maxlength="24" required />
+                </div>
+                <button type="submit" class="btn btn-outline-danger" data-i18n="two_factor.disable_button"></button>
+              </form>
+            </div>
+          </section>
+          <!-- The owner inside an instance has no two-factor of its own: this
+               says where it is, on the owner's account on the Instances side. -->
+          <section class="card" id="two-factor-seat-panel" hidden>
+            <div class="card-body">
+              <h3 class="card-title" data-i18n="two_factor.heading"></h3>
+              <p class="text-body-secondary mb-0" data-i18n="two_factor.seat_note"></p>
             </div>
           </section>
 
@@ -1510,6 +1579,7 @@
   <script src="/js/jobs.js"></script>
   <script src="/js/join.js"></script>
   <script src="/js/pin.js"></script>
+  <script src="/js/two_factor.js"></script>
   <script src="/js/invites.js"></script>
   <script src="/js/logs.js"></script>
   <script src="/js/app_settings.js"></script>

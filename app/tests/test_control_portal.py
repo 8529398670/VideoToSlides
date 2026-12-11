@@ -66,8 +66,7 @@ class ControlPortalTest(RoutesTestCase):
             "/role": {"role": "admin"},
             "/disabled": {"disabled": True},
             "/revoke-access": {},
-            # No "/reset-two-factor": this app was built without two_factor,
-            # so the route does not exist here (405, not a refusal).
+            "/reset-two-factor": {},
             "/delete": {},
             "/expiry": {"expires_at": soon},
             "/rename": {"display_name": "Renamed"},

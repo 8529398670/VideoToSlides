@@ -38,6 +38,10 @@ const Instances = {
     try {
       const link = await asked;
       const result = await Api.login( link.login_path.replace( /^\/login\// , "" ) );
+      if ( result.two_factor ) {
+        TwoFactor.ask( result.challenge );
+        return;
+      }
       window.location.replace( "/" );
     } catch ( error ) {
       App.showError( error.message );

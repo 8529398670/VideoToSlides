@@ -31,6 +31,7 @@ from dataclasses import field
 from datetime import datetime
 from typing import Any
 
+from app.core import encryption
 from app.core.db import BUCKET_META, BUCKET_USERS, Record, Store, Transaction
 from app.core.error_codes import CODE_OWNER_SEAT, Coded
 from app.models import from_iso, to_iso, utc_now
@@ -145,6 +146,13 @@ class User:
     # invite link. It is not a password: nothing else checks it. See
     # app/models/pins.py.
     pin_hash: str = ""
+    # TOTP secrets are encrypted here as well as with the record, because
+    # server.encrypt_at_rest can be off and a secret cannot be hashed. See
+    # app/models/two_factor.py.
+    totp_secret: str = ""
+    totp_pending: str = ""
+    totp_last_step: int = 0
+    recovery_hashes: list[str] = field(default_factory=list)
     # The keyboard shortcuts this person changed, by action name. See
     # app/models/shortcuts.py.
     shortcuts: dict[str, str] = field(default_factory=dict)
@@ -198,6 +206,10 @@ class User:
             "signs_in_owner": self.signs_in_owner,
             "made_by_control": self.made_by_control,
             "pin_hash": self.pin_hash,
+            "totp_secret": self.totp_secret,
+            "totp_pending": self.totp_pending,
+            "totp_last_step": self.totp_last_step,
+            "recovery_hashes": self.recovery_hashes,
             "shortcuts": self.shortcuts,
             "themes": self.themes,
             "themes_builtins": self.themes_builtins,
@@ -217,6 +229,10 @@ class User:
             signs_in_owner=record.get("signs_in_owner", False),
             made_by_control=record.get("made_by_control", False),
             pin_hash=record.get("pin_hash", ""),
+            totp_secret=record.get("totp_secret", ""),
+            totp_pending=record.get("totp_pending", ""),
+            totp_last_step=record.get("totp_last_step", 0),
+            recovery_hashes=record.get("recovery_hashes", []),
             shortcuts=record.get("shortcuts") or {},
             themes=record.get("themes"),
             themes_builtins=record.get("themes_builtins", 0),
@@ -535,9 +551,20 @@ def move_owner_to_control(instance: Store, control: Store) -> int:
     if owner.is_seat and control_owner_id is not None:
         return control_owner_id
 
+
+    def reseal(sealed: str) -> str:
+        if not sealed:
+            return ""
+        plain = encryption.xchacha_decrypt_string(encryption.subkey(instance.root, encryption.PURPOSE_TOTP), sealed)
+        return encryption.xchacha_encrypt_string(encryption.subkey(control.root, encryption.PURPOSE_TOTP), plain)
+
     if control_owner_id is None:
         with control.transaction() as tx:
             moved = create_user_tx(tx, owner.display_name, ROLE_ADMIN)
+            moved.totp_secret = reseal(owner.totp_secret)
+            moved.totp_pending = reseal(owner.totp_pending)
+            moved.totp_last_step = owner.totp_last_step
+            moved.recovery_hashes = list(owner.recovery_hashes)
             tx.put(BUCKET_USERS, moved.id, moved.to_record())
             # create_user_tx made it the owner: control.db's first admin.
             control_owner_id = moved.id
@@ -548,6 +575,10 @@ def move_owner_to_control(instance: Store, control: Store) -> int:
         record["expires_at"] = None
         record["disabled_at"] = None
         record["pin_hash"] = ""
+        record["totp_secret"] = ""
+        record["totp_pending"] = ""
+        record["totp_last_step"] = 0
+        record["recovery_hashes"] = []
 
     instance.update_value(BUCKET_USERS, owner_id, seat)
     return control_owner_id
