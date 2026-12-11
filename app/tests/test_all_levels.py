@@ -113,7 +113,7 @@ class SwitchLevelTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         root = Path(self.tmp.name)
         self.store = db.open_store(root / "app.db", "0" * 64, False)
-        self.cfg = SimpleNamespace(jobs_dir=root / "jobs")
+        self.cfg = SimpleNamespace()
         job = jobs.create_job(self.store, 1, jobs.SOURCE_YOUTUBE, "Lecture", source_url="https://youtu.be/x")
         jobs.claim_queued(self.store, 1)
         slides = [
@@ -172,7 +172,7 @@ class SwitchLevelTests(unittest.TestCase):
         self.assertEqual(len(jobs.get_job(self.store, other.id).shown_slides), 1)  # type: ignore[union-attr]
 
     def test_preview_is_exact(self) -> None:
-        answer = detection.preview(self.cfg, self.job(), {"level": "relaxed"})
+        answer = detection.preview(self.store, self.job(), {"level": "relaxed"})
         self.assertTrue(answer["exact"])
         self.assertEqual(answer["estimate"], 4)
         self.assertEqual(len(answer["times"]), 4)

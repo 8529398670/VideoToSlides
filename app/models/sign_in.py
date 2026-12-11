@@ -50,7 +50,7 @@ def start_sign_in_tx(tx: Transaction, user: User, rules: SignInRules) -> SignIn:
     for all of them."""
     if user.is_service:
         raise ServiceAccountError()
-    session_id, session_credential, session = new_session(user.id, rules.session_ttl_seconds)
+    session_id, session_credential, session = new_session(tx.store, user.id, rules.session_ttl_seconds)
     session.minted_by_key = rules.minted_by_key
     session.issued_by = rules.issued_by
     tx.put(BUCKET_SESSIONS, session_id, session.to_record())

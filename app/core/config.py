@@ -210,6 +210,19 @@ class BackupsSection:
 
 
 @dataclass
+class InstancesSection:
+    """config.yaml's instances section: the defaults every instance in this
+    server gets, and how the owner's side is guarded (spec 14-instances.md)."""
+
+    owner_two_factor_required: bool
+    purge_after_days: int
+    max_open: int
+    default_max_accounts: int
+    default_storage_bytes: int
+    default_requests_per_minute: int
+
+
+@dataclass
 class MetricsSection:
     enabled: bool
 
@@ -239,6 +252,7 @@ class File:
     google: GoogleSection
     logs: LogsSection
     backups: BackupsSection
+    instances: InstancesSection
     metrics: MetricsSection
     docker: DockerSection
 
@@ -263,6 +277,7 @@ SECTIONS: dict[str, type] = {
     "google": GoogleSection,
     "logs": LogsSection,
     "backups": BackupsSection,
+    "instances": InstancesSection,
     "metrics": MetricsSection,
     "docker": DockerSection,
 }
@@ -288,6 +303,19 @@ class LogsConfig:
     static_assets: bool = False
     ui_clicks: bool = True
     echo: bool = True
+
+
+@dataclass(frozen=True)
+class InstancesConfig:
+    """config.yaml's instances section, resolved. Zero in a default_* limit
+    means no limit. See app/core/instances.py."""
+
+    owner_two_factor_required: bool = True
+    purge_after_seconds: int = 30 * 24 * 60 * 60
+    max_open: int = 64
+    default_max_accounts: int = 0
+    default_storage_bytes: int = 0
+    default_requests_per_minute: int = 0
 
 
 @dataclass(frozen=True)
@@ -447,19 +475,10 @@ class Config:
     def google_enabled(self) -> bool:
         return self.google_client_id != "" and self.google_client_secret != ""
 
-    @property
-    def jobs_dir(self) -> Path:
-        return self.storage_dir / "jobs"
-
-    @property
-    def uploads_dir(self) -> Path:
-        return self.storage_dir / "uploads"
-
-    @property
-    def tmp_dir(self) -> Path:
-        """Scratch space. Not /tmp: the container's root filesystem is
-        read-only and its tmpfs is small, and video work is large."""
-        return self.storage_dir / "tmp"
+    # A job's files, uploads and yt-dlp's scratch space are in the storage
+    # directory of the instance they belong to, never here: see
+    # app/jobs/files.py. (Not /tmp either: the container's root filesystem is
+    # read-only and its tmpfs is small, and video work is large.)
     # Whether POST /mcp exists. It answers only API keys, so with
     # api_keys_enabled off it is not registered either.
     mcp_enabled: bool = True
@@ -473,6 +492,8 @@ class Config:
 
     # The scheduled backup's settings; see app/core/backup.py.
     backups: BackupsConfig = field(default_factory=BackupsConfig)
+    # config.yaml's instances section, resolved; see app/core/instances.py.
+    instances: InstancesConfig = field(default_factory=InstancesConfig)
 
     # secret.key, beside config_file: the one file besides the app directory
     # that a backup must include. secret_created is true when this run
@@ -927,6 +948,12 @@ def validate(file: File) -> list[str]:
     check(logs.compress_after_days >= 0, "logs.compress_after_days must be 0 (never) or more")
 
 
+    instances = file.instances
+    check(instances.purge_after_days >= 1, f"instances.purge_after_days must be at least 1, got {instances.purge_after_days}")
+    check(instances.max_open >= 1, f"instances.max_open must be at least 1, got {instances.max_open}")
+    check(instances.default_max_accounts >= 0, "instances.default_max_accounts must be 0 (no limit) or more")
+    check(instances.default_storage_bytes >= 0, "instances.default_storage_bytes must be 0 (no limit) or more")
+    check(instances.default_requests_per_minute >= 0, "instances.default_requests_per_minute must be 0 (no limit) or more")
     backups = file.backups
     check(backups.interval_hours >= 1, f"backups.interval_hours must be at least 1, got {backups.interval_hours}")
     check(backups.keep >= 1, f"backups.keep must be at least 1, got {backups.keep}")
@@ -1110,9 +1137,6 @@ def load_path(path: Path, exists: bool) -> Config:
         (paths.app_dir, "app directory"),
         (paths.app_dir / STORAGE_DIR_NAME, "storage directory"),
         (paths.app_dir / LOGS_DIR_NAME, "logs directory"),
-        (paths.app_dir / STORAGE_DIR_NAME / "jobs", "jobs directory"),
-        (paths.app_dir / STORAGE_DIR_NAME / "uploads", "uploads directory"),
-        (paths.app_dir / STORAGE_DIR_NAME / "tmp", "scratch directory"),
     ):
         try:
             # 0700 because the database lives in here.
@@ -1227,8 +1251,22 @@ def build_config(file: File, path: Path, paths: "Paths", secret_key: str) -> Con
             interval_hours=file.backups.interval_hours,
             keep=file.backups.keep,
         ),
+        instances=instances_config(file.instances),
         secret_file=config_secret.secret_path_for(path),
         file=file,
+    )
+
+
+def instances_config(section: InstancesSection) -> InstancesConfig:
+    """The instances section resolved. max_open is [restart]: the pool is
+    sized once, so the live configuration keeps the one it started with."""
+    return InstancesConfig(
+        owner_two_factor_required=section.owner_two_factor_required,
+        purge_after_seconds=section.purge_after_days * 24 * 60 * 60,
+        max_open=section.max_open,
+        default_max_accounts=section.default_max_accounts,
+        default_storage_bytes=section.default_storage_bytes,
+        default_requests_per_minute=section.default_requests_per_minute,
     )
 
 

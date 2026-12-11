@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
-from app.core import db, encryption, housekeeping, jobs, logs
+from app.core import db, encryption, housekeeping, instances, jobs, logs
 from app.core import backup
 from app.core.config import LogsConfig
 from app.models import from_iso, sessions
@@ -297,10 +297,14 @@ class HousekeepingTest(unittest.TestCase):
         self.holder, _ = new_holder(self, app_dir=str(self.root / "data"))
         cfg = self.holder.boot()
         cfg.app_dir.mkdir(parents=True, exist_ok=True)
-        self.store = db.open_store(cfg.database_path, cfg.secret_key, True)
+        # control.db and one instance: the jobs visit both (spec INST-9).
+        self.manager = instances.Manager.open(cfg)
+        self.addCleanup(self.manager.close)
+        self.store = self.manager.control
+        self.instance = self.manager.create("North")
 
     def test_every_purge_step_runs_and_the_errors_are_joined(self) -> None:
-        session_id, _, session = sessions.new_session(1, -10)
+        session_id, _, session = sessions.new_session(self.store, 1, -10)
         self.store.put(db.BUCKET_SESSIONS, session_id, session.to_record())
         with contextlib.ExitStack() as patches:
             patches.enter_context(mock.patch("app.models.api_keys.purge_dead_api_keys", side_effect=RuntimeError("keys broke")))
@@ -311,6 +315,31 @@ class HousekeepingTest(unittest.TestCase):
         self.assertIn("removed 1 sessions", note)
         self.assertIsNone(self.store.get(db.BUCKET_SESSIONS, session_id))
 
+    def test_a_job_visits_control_and_every_instance(self) -> None:
+        """per_scope runs a job once for control.db and once for each active
+        instance, reports one database failing and still runs the rest, and
+        leaves an archived instance out (spec INST-9)."""
+        second = self.manager.create("South")
+        seen: list[str] = []
+
+        def job(store: db.Store) -> tuple[str, str]:
+            seen.append(store.path.parent.name)
+            if store.path.parent.name == self.instance.iid:
+                return "", "broke here"
+            return "ok", ""
+
+        note, error = housekeeping.per_scope(self.manager, job)()
+        self.assertEqual(len(seen), 3, seen)
+        self.assertIn(self.instance.iid, seen)
+        self.assertIn(second.iid, seen)
+        self.assertEqual(note, "ran in 3 databases")
+        self.assertEqual(error, f"{self.instance.iid}: broke here")
+        self.manager.archive(second.iid)
+        seen.clear()
+        housekeeping.per_scope(self.manager, job)()
+        self.assertEqual(len(seen), 2, "an archived instance was visited")
+        self.assertNotIn(second.iid, seen)
+
     def test_a_clean_purge_says_so(self) -> None:
         parts = ["expired 0 accounts", "removed 0 sessions", "0 login links"]
         parts.append("0 keys")
@@ -319,20 +348,20 @@ class HousekeepingTest(unittest.TestCase):
 
     def test_backup_notes(self) -> None:
         logger = quiet_logger()
-        self.assertEqual(housekeeping.scheduled_backup(self.store, self.holder, logger), ("off", ""))
+        self.assertEqual(housekeeping.scheduled_backup(self.manager, self.holder, logger), ("off", ""))
 
         cfg = self.holder.get()
         self.holder._current = replace(cfg, backups=replace(cfg.backups, enabled=True))
-        note, error = housekeeping.scheduled_backup(self.store, self.holder, logger)
+        note, error = housekeeping.scheduled_backup(self.manager, self.holder, logger)
         self.assertEqual(error, "")
         self.assertRegex(note, r"^wrote auto-.*\.tar\.gz, removed \d+ old$")
-        self.assertEqual(housekeeping.scheduled_backup(self.store, self.holder, logger), ("not due", ""))
+        self.assertEqual(housekeeping.scheduled_backup(self.manager, self.holder, logger), ("not due", ""))
 
     def test_a_backup_that_fails_fails_the_job(self) -> None:
         cfg = self.holder.get()
         self.holder._current = replace(cfg, backups=replace(cfg.backups, enabled=True))
         registry = jobs.Registry(self.store, quiet_logger())
-        housekeeping.register(registry, self.store, self.holder, quiet_logger())
+        housekeeping.register(registry, self.manager, self.holder, quiet_logger())
 
         async def run() -> None:
             with mock.patch.object(backup, "run_scheduled", side_effect=backup.BackupError("disk full")):
@@ -348,9 +377,9 @@ class HousekeepingTest(unittest.TestCase):
         for enabled in (True, False):
             settings = LogsConfig(enabled=enabled, dir=self.root)
             registry = jobs.Registry(self.store, quiet_logger())
-            housekeeping.register(registry, self.store, self.holder, logs.Logger(settings, encryption.generate_key_hex(), False))
+            housekeeping.register(registry, self.manager, self.holder, logs.Logger(settings, encryption.generate_key_hex(), False))
             names[enabled] = [row["name"] for row in registry.rows()]
-        always = ["purge"]
+        always = ["purge", "instances"]
         always.append("backup")
         self.assertEqual(names[True], sorted([*always, "prune-logs"]))
         self.assertEqual(names[False], sorted(always))

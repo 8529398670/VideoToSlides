@@ -22,12 +22,17 @@ the hardened container.
 | `config/config.yaml` | server and Docker settings (gitignored; `config.example.yaml` is the committed copy) |
 | `config/secret.key` | decrypts the database -- back it up with the app directory |
 | `config/language.yaml` | every string in the UI |
-| `~/.config/videotoslides/` | the database, slide images and activity logs |
+| `~/.config/videotoslides/` | `control.db` (the owner, the instances, Video settings), and `instances/<id>/`: each instance's own database, slide images, uploads and log |
 
-There are two settings screens. **Settings** (any admin) holds what an admin
-tunes day to day -- processing, the Google client, slide detection -- in the
-database. **Server** (the owner) is `config.yaml` itself. A value set on
-Settings wins, and Server marks each key it overrides.
+One server hosts one or more instances: separate sets of accounts and videos
+that cannot see each other. The owner makes and opens them on the Instances
+screen. Each instance's jobs run in the background from its own database and
+files; the worker limits are the whole server's.
+
+There are two settings screens, both the owner's, both for the whole server.
+**Video settings** holds processing, the Google client and slide detection,
+in `control.db`. **Server** is `config.yaml` itself. A value set on Video
+settings wins, and Server marks each key it overrides.
 
 ## For scripts and agents
 

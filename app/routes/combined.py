@@ -30,7 +30,7 @@ from app.routes.helpers import (
     parse_id,
     read_json,
     run,
-    spawn,
+    spawn_in_instance,
 )
 
 MAX_VIDEOS = 1000
@@ -104,7 +104,7 @@ async def start_combined_export(request: Request) -> dict[str, Any]:
     started = await run(combined.start_export, store, combo.id, kinds)
     if started is None:
         return error(409, "that combined deck is already being built")
-    spawn(request, run(exports.run_combined_export, store, cfg, combo.id, kinds, gslides_new))
+    spawn_in_instance(request, lambda borrowed: exports.run_combined_export(borrowed, cfg, combo.id, kinds, gslides_new))
     return JSONResponse(started.to_public())
 
 
@@ -113,7 +113,7 @@ async def download_combined_pptx(request: Request, body: CombinedPath) -> Respon
     combo = await _owned(request)
     if combo is None:
         return not_found("no such combined deck")
-    path = files.combined_dir(get_config(request), combo.id) / files.DECK_FILE
+    path = files.combined_dir(get_store(request), combo.id) / files.DECK_FILE
     if not path.is_file():
         return not_found("no combined deck has been built yet")
     return FileResponse(path, media_type=PPTX_MIME, filename=files.download_name(combo.title, ".pptx"),
@@ -125,7 +125,7 @@ async def download_combined_pdf(request: Request, body: CombinedPath) -> Respons
     combo = await _owned(request)
     if combo is None:
         return not_found("no such combined deck")
-    path = files.combined_dir(get_config(request), combo.id) / files.PDF_FILE
+    path = files.combined_dir(get_store(request), combo.id) / files.PDF_FILE
     if not path.is_file():
         return not_found("no combined PDF has been built yet")
     return FileResponse(path, media_type=PDF_MIME, filename=files.download_name(combo.title, ".pdf"),

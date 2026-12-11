@@ -32,7 +32,7 @@ from app.routes.helpers import (
     owned_job,
     read_json,
     run,
-    spawn,
+    spawn_in_instance,
     Refused,
 )
 
@@ -73,7 +73,7 @@ def start_export(request: Request, body: StartExport) -> dict[str, Any]:
         raise Refused(400 if started == NOTHING_INCLUDED else 409, started)
 
     def begin() -> None:
-        spawn(request, run(exports.run_export, store, cfg, job.id, kinds, body.gslides_new))
+        spawn_in_instance(request, lambda borrowed: exports.run_export(borrowed, cfg, job.id, kinds, body.gslides_new))
 
     from_thread.run_sync(begin)
     return started.to_public()
@@ -121,7 +121,7 @@ async def download_pptx(request: Request, body: JobPath) -> Response:
     job = await owned_job(request)
     if job is None:
         return not_found("no such job")
-    path = files.job_dir(get_config(request), job.id) / files.DECK_FILE
+    path = files.job_dir(get_store(request), job.id) / files.DECK_FILE
     if not path.is_file():
         return not_found("no deck has been built yet")
     return FileResponse(path, media_type=PPTX_MIME, filename=files.download_name(job.title, ".pptx"),
@@ -133,7 +133,7 @@ async def download_pdf(request: Request, body: JobPath) -> Response:
     job = await owned_job(request)
     if job is None:
         return not_found("no such job")
-    path = files.job_dir(get_config(request), job.id) / files.PDF_FILE
+    path = files.job_dir(get_store(request), job.id) / files.PDF_FILE
     if not path.is_file():
         return not_found("no PDF has been built yet")
     return FileResponse(path, media_type=PDF_MIME, filename=files.download_name(job.title, ".pdf"),

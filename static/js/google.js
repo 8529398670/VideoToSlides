@@ -20,8 +20,10 @@ const Google = {
     await this.refresh();
   },
 
+  // Whether this account can set Google up: the Video settings screen is the
+  // owner's, since the Google client is the whole server's.
   isAdmin() {
-    return Boolean( this.me && this.me.role === "admin" );
+    return Boolean( this.me && this.me.is_owner );
   },
 
   // Back from Google: say how it went, then drop the ?google= from the

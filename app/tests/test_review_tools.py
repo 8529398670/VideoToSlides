@@ -53,7 +53,7 @@ def make_finished_job(store: db.Store, cfg, user_id: int, captures: list[float],
     times the way the pipeline does."""
     job = jobs.create_job(store, user_id, jobs.SOURCE_UPLOAD, "Lecture")
     jobs.claim_queued(store, user_id)
-    directory = files.job_dir(cfg, job.id)
+    directory = files.job_dir(store, job.id)
     (directory / runner.SLIDES_DIR).mkdir(parents=True)
     (directory / runner.THUMBS_DIR).mkdir(parents=True)
     make_video(directory / "source.mp4")
@@ -117,9 +117,9 @@ class RetimeTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         root = Path(self.tmp.name)
         self.store = db.open_store(root / "app.db", "0" * 64, False)
-        self.cfg = SimpleNamespace(jobs_dir=root / "jobs", tmp_dir=root / "tmp", youtube_max_height=1080)
+        self.cfg = SimpleNamespace(youtube_max_height=1080)
         self.job_id = make_finished_job(self.store, self.cfg, 1, [1.0, 3.0])
-        self.directory = files.job_dir(self.cfg, self.job_id)
+        self.directory = files.job_dir(self.store, self.job_id)
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
@@ -188,7 +188,7 @@ class RetimeTests(unittest.TestCase):
         (self.directory / "source.mp4").unlink()
         jobs.set_source(self.store, self.job_id, None)
         job = jobs.get_job(self.store, self.job_id)
-        self.assertIsNone(retime.availability(self.cfg, job))
+        self.assertIsNone(retime.availability(self.store, job))
         with self.assertRaises(retime.RetimeError):
             retime.move(self.cfg, self.store, self.job_id, 1, 2.0)
 

@@ -20,7 +20,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware import Middleware
 from starlette.middleware.body_limit import RequestBodyLimitMiddleware
 
-from app.core import assets, bootstrap, config, config_live, db, graceful, housekeeping, jobs, language, live_reload, logs, server_lock
+from app.core import assets, bootstrap, config, config_live, db, graceful, housekeeping, instances, jobs, language, live_reload, logs, server_lock
 from app.core import metrics
 from app.core import sse
 from app.core.maintenance import Maintenance
@@ -42,27 +42,37 @@ from app.routes import build_routes
 CONFIG_POLL_SECONDS = 2
 
 
-def purge_video_files(store: db.Store, settings: config_live.Holder) -> tuple[str, str]:
+def purge_video_files(store: db.Store) -> tuple[str, str]:
     """This app's part of the hourly purge (the template's own is in
-    app/core/housekeeping.py): expired Google sign-in states, abandoned
-    uploads with their partial files, jobs past their restore window with
-    their slides and decks, and combined decks nothing points at any more.
-    The files are the part that actually takes space."""
-    cfg = settings.get()
+    app/core/housekeeping.py), for one database: expired Google sign-in
+    states, abandoned uploads with their partial files, jobs past their
+    restore window with their slides and decks, and combined decks nothing
+    points at any more. The files are the part that actually takes space,
+    and they are the same instance's (files.py builds them from store).
+    Registered with housekeeping.per_scope, so it runs once in each."""
     oauth_states.purge_expired(store)
     stale_uploads = uploads.purge_stale(store)
     for upload_id in stale_uploads:
-        files.upload_part_path(cfg, upload_id).unlink(missing_ok=True)
+        files.upload_part_path(store, upload_id).unlink(missing_ok=True)
     removed_jobs = video_jobs.purge_deleted_jobs(store)
     for job_id in removed_jobs:
-        files.delete_job_files(cfg, job_id)
+        files.delete_job_files(store, job_id)
     orphaned = combined.purge_orphaned(store)
     for combined_id in orphaned:
-        files.delete_combined_files(cfg, combined_id)
+        files.delete_combined_files(store, combined_id)
     note = f"{len(stale_uploads)} abandoned uploads, {len(removed_jobs)} deleted jobs, {len(orphaned)} combined decks"
     if stale_uploads or removed_jobs or orphaned:
         print(f"[purge] removed {note}", flush=True)
     return note, ""
+
+
+def _publish_from_thread(loop: asyncio.AbstractEventLoop, hubs: sse.Hubs, scope: str) -> None:
+    """Hubs.publish from the log's writer thread. A loop already closed means
+    the server is on its way out, and nobody is listening."""
+    try:
+        loop.call_soon_threadsafe(hubs.publish, scope, sse.CHANGED)
+    except RuntimeError:
+        pass
 
 
 async def config_watch(settings: config_live.Holder) -> None:
@@ -78,7 +88,7 @@ async def config_watch(settings: config_live.Holder) -> None:
 
 def build_app(
     settings: config_live.Holder,
-    store: db.Store,
+    manager: instances.Manager,
     lang: language.Language,
     static_server: StaticServer,
     version: str = "dev",
@@ -91,6 +101,9 @@ def build_app(
     # The activity log writes from its own thread; closing it, last, lets the
     # final requests make it to disk.
     logger = logs.Logger(cfg.logs, cfg.secret_key, cfg.encrypt_at_rest)
+    # Each instance's activity log is its own, under its own directory and
+    # root key (spec INST-29); this one is the control log.
+    logger.scoped(logs.instance_scopes(manager, cfg.secret_key))
 
     # A change to config.yaml reaches the activity log's own settings, and is
     # reported on stdout and in the log itself.
@@ -102,21 +115,26 @@ def build_app(
 
     settings.report = report
 
-    registry = jobs.Registry(store, logger)
-    housekeeping.register(registry, store, settings, logger)
-    registry.register("purge-videos", housekeeping.HOUR_SECONDS, lambda: purge_video_files(store, settings))
-    log_hub = sse.Hub()
+    # Job records live in control.db; the jobs themselves run in every
+    # database (housekeeping.per_scope).
+    registry = jobs.Registry(manager.control, logger)
+    housekeeping.register(registry, manager, settings, logger)
+    registry.register("purge-videos", housekeeping.HOUR_SECONDS, housekeeping.per_scope(manager, lambda store: purge_video_files(store)))
+    # One live-tail hub per scope, so a page hears only its own log.
+    log_hubs = sse.Hubs()
     measured = metrics.Metrics()
 
     @asynccontextmanager
     async def lifespan(app: Starlette) -> AsyncIterator[None]:
         loop = asyncio.get_running_loop()
-        logger.on_flushed = lambda: sse.publish_from_thread(loop, log_hub, sse.CHANGED)
+        logger.on_flushed = lambda scope: _publish_from_thread(loop, log_hubs, scope)
         logger.start()
         logger.system(logs.LEVEL_INFO, "server started", {"version": version})
         if cfg.secret_migrated:
             logger.system(logs.LEVEL_WARN, "secret key moved to secret.key", {"config": str(cfg.config_file), "secret": str(cfg.secret_file)})
-        dispatcher = Dispatcher(store, settings.get())
+        # One dispatcher for every instance: it borrows each one's database
+        # in turn, and tells each worker which instance its job is in.
+        dispatcher = Dispatcher(manager, settings.get())
         app.state.dispatcher = dispatcher
         app.state.background_tasks = set()
         # The dispatcher keeps a Config of its own, so it has to be told.
@@ -133,7 +151,7 @@ def build_app(
             dispatcher_task.cancel()
             await dispatcher.shutdown()
             await registry.stop()
-            log_hub.close()
+            log_hubs.close()
             logger.on_flushed = None
             logger.system(logs.LEVEL_INFO, "server stopped")
             await run_in_threadpool(logger.close)
@@ -157,25 +175,31 @@ def build_app(
             Middleware(SecurityHeaders, settings=settings),
             Middleware(RequestBodyLimitMiddleware, max_body_size=max(cfg.body_limit_bytes, cfg.upload_chunk_bytes + 65536)),
             Middleware(RateLimit, settings=settings, logger=logger),
-            Middleware(LoadActor, store=store, settings=settings),
+            Middleware(LoadActor, manager=manager, settings=settings),
             Middleware(RequestLog, settings=settings, logger=logger),
-            Middleware(Maintenance, store=store, settings=settings),
+            Middleware(Maintenance, settings=settings),
             Middleware(ViewOnly),
         ],
         exception_handlers=EXCEPTION_HANDLERS,
         lifespan=lifespan,
     )
-    # What an admin changed on the Settings screen (app/core/settings.py) sits
-    # in the database, on top of config.yaml. The Holder re-applies it after
-    # every reload of the file, so a change to either never loses the other.
-    overrides = settings_model.get_overrides(store)
-    app_settings.apply_tunables(overrides)
-    settings.set_overlay(lambda base: app_settings.apply_config(base, overrides))
+    # What the owner changed on the Video settings screen (app/core/settings.py)
+    # sits in control.db, on top of config.yaml: it is the whole server's, not
+    # one instance's. The Holder re-applies it after every reload of the file,
+    # so a change to either never loses the other.
+    overrides = settings_model.get_overrides(manager.control)
+    if overrides:
+        # With none saved there is nothing to lay over config.yaml (the first
+        # save sets the overlay, app/routes/app_settings.py apply_live).
+        app_settings.apply_tunables(overrides)
+        settings.set_overlay(lambda base: app_settings.apply_config(base, overrides))
     app.state.settings = settings
-    app.state.store = store
+    # control.db and every instance. There is no app.state.store: a request
+    # reads the one database its credential names (get_store, spec INST-7).
+    app.state.instances = manager
     app.state.logs = logger
     app.state.jobs = registry
-    app.state.log_hub = log_hub
+    app.state.log_hubs = log_hubs
     app.state.metrics = measured
     app.state.language = lang
     # Reported to MCP clients as serverInfo.version.
@@ -200,16 +224,24 @@ def serve(version: str) -> None:
     # inside the config or state directory. See app/core/assets.py.
     assets.check_static_dir(cfg.static_dir, cfg.config_file.parent, cfg.app_dir, cfg.secret_file, cfg.database_path)
     bundle = assets.resolve(cfg.static_dir, cfg.language_file)
-    store = db.open_store(cfg.database_path, cfg.secret_key, cfg.encrypt_at_rest)
+    # control.db and every instance's database (spec INST-1, INST-3). A
+    # server from before instances is moved into one here, before serving
+    # (INST-40).
+    manager = instances.Manager.open(cfg)
     lang = language.parse(bundle.language_yaml)
     static_server = StaticServer(bundle.static_dir)
 
-    bootstrap.ensure_first_admin(store, cfg, "Admin")
+    bootstrap.ensure_first_admin(manager, cfg, "Owner")
+    # Video settings saved before instances are in the moved instance's
+    # database; they are the whole server's, so they move up to control.db.
+    moved = settings_model.adopt_legacy_overrides(manager)
+    if moved:
+        print(f"[settings] moved the video settings saved before instances into control.db ({moved} keys)", flush=True)
 
     # Tell open pages about a change to the frontend (server.live_reload).
     # See app/core/live_reload.py.
     reload_watcher = live_reload.Watcher(bundle.static_dir) if cfg.live_reloads(version) else None
-    app = build_app(config_live.Holder(cfg), store, lang, static_server, version, reload_watcher)
+    app = build_app(config_live.Holder(cfg), manager, lang, static_server, version, reload_watcher)
 
     print(f"[start] {cfg.project_name} {version} listening on {cfg.listen_address} (secure cookies: {cfg.secure_cookies})")
     print(f"[url]    {cfg.url}  (from {cfg.url_source})")
@@ -238,31 +270,35 @@ def serve(version: str) -> None:
     def stop_waiting() -> None:
         """Before uvicorn waits for connections: it would otherwise wait the
         full 10 seconds for a request that is never going to finish."""
-        app.state.log_hub.close()
+        app.state.log_hubs.close()
         if reload_watcher is not None:
             reload_watcher.close()
 
-    graceful.run(
-        app,
-        on_stop=stop_waiting,
-        host=cfg.host,
-        port=cfg.port,
-        # An empty Server header keeps the response from advertising which
-        # server and version is running -- free reconnaissance otherwise.
-        server_header=False,
-        # Proxy trust is server.trust_proxy, applied by the rate limiter's
-        # client_ip(); uvicorn's own X-Forwarded-For handling would be a
-        # second, differently configured answer to the same question.
-        proxy_headers=False,
-        # Idle keep-alive connections are dropped rather than held until the
-        # process runs out of sockets; in-flight requests get 10s to finish
-        # on shutdown so the database is never left mid-write.
-        timeout_keep_alive=75,
-        timeout_graceful_shutdown=10,
-        lifespan="on",
-        log_level="info",
-        # Every request is in the activity log already, and with logs.echo
-        # on, a one-line summary goes to stdout from there (with the real
-        # client address and who it was); uvicorn's own line would repeat it.
-        access_log=False,
-    )
+    try:
+        graceful.run(
+            app,
+            on_stop=stop_waiting,
+            host=cfg.host,
+            port=cfg.port,
+            # An empty Server header keeps the response from advertising which
+            # server and version is running -- free reconnaissance otherwise.
+            server_header=False,
+            # Proxy trust is server.trust_proxy, applied by the rate limiter's
+            # client_ip(); uvicorn's own X-Forwarded-For handling would be a
+            # second, differently configured answer to the same question.
+            proxy_headers=False,
+            # Idle keep-alive connections are dropped rather than held until the
+            # process runs out of sockets; in-flight requests get 10s to finish
+            # on shutdown so the database is never left mid-write.
+            timeout_keep_alive=75,
+            timeout_graceful_shutdown=10,
+            lifespan="on",
+            log_level="info",
+            # Every request is in the activity log already, and with logs.echo
+            # on, a one-line summary goes to stdout from there (with the real
+            # client address and who it was); uvicorn's own line would repeat it.
+            access_log=False,
+        )
+    finally:
+        # Instance databases still borrowed are let go as they are given back.
+        manager.close()

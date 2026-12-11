@@ -134,7 +134,7 @@ class RedetectJobTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         root = Path(self.tmp.name)
         self.store = db.open_store(root / "app.db", "0" * 64, False)
-        self.cfg = SimpleNamespace(jobs_dir=root / "jobs")
+        self.cfg = SimpleNamespace()
         job = jobs.create_job(self.store, 1, jobs.SOURCE_YOUTUBE, "Lecture", source_url="https://youtu.be/x")
         jobs.claim_queued(self.store, 1)
         crop = {"box": [0.1, 0.1, 0.9, 0.9], "full_width": 1280, "full_height": 720}
@@ -167,23 +167,23 @@ class RedetectJobTests(unittest.TestCase):
     def test_preview_without_a_saved_scan(self) -> None:
         job = jobs.get_job(self.store, self.job_id)
         assert job is not None
-        answer = detection.preview(self.cfg, job, {"level": "relaxed"})
+        answer = detection.preview(self.store, job, {"level": "relaxed"})
         self.assertFalse(answer["available"])
 
     def test_preview_values_apply_the_level_once(self) -> None:
         job = jobs.get_job(self.store, self.job_id)
         assert job is not None
-        answer = detection.preview(self.cfg, job, {"level": "loose"})
+        answer = detection.preview(self.store, job, {"level": "loose"})
         self.assertAlmostEqual(answer["values"]["coarse_diff_thresh"], round(T.COARSE_DIFF_THRESH * 0.35, 4))
 
     def test_preview_from_a_saved_scan(self) -> None:
         job = jobs.get_job(self.store, self.job_id)
         assert job is not None
-        directory = files.job_dir(self.cfg, job.id)
+        directory = files.job_dir(self.store, job.id)
         directory.mkdir(parents=True)
         synthetic_timeline().save(directory / runner.TIMELINE_FILE)
-        default = detection.preview(self.cfg, job, {"level": "default"})
-        loose = detection.preview(self.cfg, job, {"level": "loose"})
+        default = detection.preview(self.store, job, {"level": "default"})
+        loose = detection.preview(self.store, job, {"level": "loose"})
         self.assertTrue(default["available"])
         self.assertGreater(loose["estimate"], default["estimate"])
         self.assertEqual(len(loose["times"]), loose["estimate"])

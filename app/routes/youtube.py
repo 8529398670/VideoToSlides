@@ -19,10 +19,12 @@ from starlette.responses import JSONResponse, Response
 from app.core.config import Config
 from app.core.db import Store
 from app.core.security import actor_from, check_csrf
+from app.jobs import files
 from app.models import jobs, youtube_cookies
 from app.apidocs import Reply, route
 from app.apidocs import Request as RequestType
 from app.routes.helpers import Refused, get_config, get_dispatcher, get_store
+from app.routes.uploads import video_room
 from app.routes.video_types import TAG
 from app.sources import youtube
 
@@ -44,7 +46,7 @@ def queue_url(store: Store, cfg: Config, user_id: int, raw_url: Any) -> list[job
     cookies_txt = youtube_cookies.cookies_for(store, user_id)
     sign_in = youtube.SignIn(cookies_txt) if cookies_txt else None
     try:
-        playlist, entries = youtube.expand(url, cfg.youtube_max_playlist_items, sign_in, cfg.tmp_dir)
+        playlist, entries = youtube.expand(url, cfg.youtube_max_playlist_items, sign_in, files.tmp_dir(store))
     except youtube.YouTubeError as failure:
         if sign_in is not None:
             youtube_cookies.set_stale(store, user_id, sign_in.cookies_txt, failure.signed_out)
@@ -62,7 +64,7 @@ class Queued(Reply):
 
 
 @route(
-    "POST /api/jobs/youtube", summary="Add a YouTube video or playlist", tag=TAG, status=201, errors=(400, 404),
+    "POST /api/jobs/youtube", summary="Add a YouTube video or playlist", tag=TAG, status=201, errors=(400, 404, 413),
     description="Queue a YouTube video, playlist or channel tab for slide extraction: one job per video. "
     "It runs in the background; follow it with list_jobs.",
     mcp="add_youtube",
@@ -71,6 +73,7 @@ def add_youtube(request: Request, body: AddYoutube) -> Queued:
     cfg = get_config(request)
     if not cfg.youtube_enabled:
         raise Refused(404, "YouTube import is switched off")
+    video_room(request, 0)
     try:
         created = queue_url(get_store(request), cfg, actor_from(request).user.id, body.url)
     except youtube.YouTubeError as failure:

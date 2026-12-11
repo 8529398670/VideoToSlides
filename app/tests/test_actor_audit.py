@@ -11,7 +11,8 @@ from app.tests.route_support import RoutesTestCase
 
 class ActorAuditTest(RoutesTestCase):
     def entries(self, message: str) -> list[dict]:
-        logger = self.app.state.logs
+        # The instance's own log (spec INST-29).
+        logger = self.app.state.logs.for_scope(self.iid)
         # The writer thread is not running in a test app: write what is queued.
         while not logger._queue.empty():
             logger._write(logger._queue.get_nowait())

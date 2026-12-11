@@ -11,10 +11,12 @@ import tempfile
 import unittest
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 from app.core import config, config_live, config_schema, db, encryption, request_log, settings
 from app.core.db import BUCKET_GOOGLE_ACCOUNTS, BUCKET_JOBS
-from app.main import purge_once
+from app.jobs import files
+from app.main import purge_video_files
 from app.models import RESTORE_WINDOW, RestoreExpiredError, RestoreForbiddenError, combined, credentials, google_accounts, jobs, to_iso, users, utc_now
 from app.tests.support import new_holder
 
@@ -144,14 +146,14 @@ class SoftDeleteTest(StoreCase):
         with self.assertRaises(RestoreExpiredError):
             jobs.restore_job(self.store, job.id, self.user.id, False)
 
-        cfg = _config(self.root)
         for job_id in (job.id, kept.id):
-            (cfg.jobs_dir / str(job_id)).mkdir(parents=True)
-        purge_once(self.store, cfg)
+            files.job_dir(self.store, job_id).mkdir(parents=True)
+        purge_video_files(self.store)
         self.assertIsNone(jobs.get_job(self.store, job.id))
-        self.assertFalse((cfg.jobs_dir / str(job.id)).exists())
+        self.assertFalse(files.job_dir(self.store, job.id).exists())
         self.assertIsNotNone(jobs.get_job(self.store, kept.id), "still inside its undo window")
-        self.assertTrue((cfg.jobs_dir / str(kept.id)).exists())
+        self.assertTrue(files.job_dir(self.store, kept.id).exists())
+        self.assertEqual(files.job_dir(self.store, kept.id).parent.parent, self.store.storage_dir, "a job's files are in its own database's storage")
 
 
 class DeleteAccountTest(StoreCase):
@@ -170,29 +172,25 @@ class DeleteAccountTest(StoreCase):
         self.assertFalse(jobs.get_job(self.store, other.id).deleted, "someone else's job is untouched")
 
         self.age(running.id)
-        cfg = _config(self.root)
-        purge_once(self.store, cfg)
+        purge_video_files(self.store)
         self.assertIsNone(jobs.get_job(self.store, running.id))
         self.assertIsNone(combined.get(self.store, deck.id))
 
 
 class RequestLogTest(unittest.TestCase):
     def test_polling_and_images_are_quiet_and_changes_are_not(self) -> None:
+        log = request_log.RequestLog.__new__(request_log.RequestLog)
+        cfg = SimpleNamespace(logs=SimpleNamespace(static_assets=False))
+
+        def skipped(method: str, path: str) -> bool:
+            return log._skip({"method": method, "path": path}, cfg)
+
         quiet = ["/api/jobs", "/api/jobs/12", "/api/combined", "/api/jobs/12/thumbs/3", "/api/jobs/12/slides/3", "/api/jobs/12/frames/3"]
         for path in quiet:
-            self.assertTrue(request_log._static_asset("GET", path), path)
+            self.assertTrue(skipped("GET", path), path)
         loud = [("POST", "/api/jobs/12/delete"), ("POST", "/api/jobs/youtube"), ("GET", "/api/jobs/12/download/pptx"), ("GET", "/api/me")]
         for method, path in loud:
-            self.assertFalse(request_log._static_asset(method, path), path)
-
-
-def _config(root: Path) -> config.Config:
-    return config.Config(
-        project_name="t", project_dir=root, url="http://127.0.0.1:1", url_source="", config_file=root / "config.yaml",
-        config_created=False, config_warning="", app_dir=root, database_path=root / "app.db", storage_dir=root / "storage",
-        static_dir="", language_file="", host="127.0.0.1", port=1, secure_cookies=False, cookie_name="session",
-        session_ttl_seconds=1, login_token_ttl_seconds=1, api_keys_enabled=True, api_key_ttl_seconds=1, secret_key="0" * 64,
-    )
+            self.assertFalse(skipped(method, path), path)
 
 
 if __name__ == "__main__":

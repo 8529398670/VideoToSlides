@@ -24,7 +24,7 @@ class CombinedTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         root = Path(self.tmp.name)
         self.store = db.open_store(root / "app.db", "0" * 64, False)
-        self.cfg = SimpleNamespace(storage_dir=root / "storage", jobs_dir=root / "storage" / "jobs")
+        self.cfg = SimpleNamespace()
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
@@ -34,7 +34,7 @@ class CombinedTests(unittest.TestCase):
         job = jobs.create_job(self.store, user_id, jobs.SOURCE_YOUTUBE, title, batch="Course",
                               source_url=source_url, playlist=playlist)
         jobs.claim_queued(self.store, 1)
-        directory = files.slides_dir(self.cfg, job.id)
+        directory = files.slides_dir(self.store, job.id)
         directory.mkdir(parents=True)
         records = []
         for n in range(1, slides + 1):
@@ -85,7 +85,7 @@ class CombinedTests(unittest.TestCase):
                                             "In the playlist (video #1): https://www.youtube.com/watch?v=bbb&list=PL1&index=1"))
         self.assertNotIn("Playlist:", notes[2])
 
-        single = list(Presentation(str(exports.build_deck(self.cfg, jobs.get_job(self.store, b.id)))).slides)
+        single = list(Presentation(str(exports.build_deck(self.store, jobs.get_job(self.store, b.id)))).slides)
         self.assertTrue(single[0].notes_slide.notes_text_frame.text.startswith(
             "Playlist: Course\nhttps://www.youtube.com/playlist?list=PL1\n\nVideo: Lecture 2\n"))
 
@@ -98,7 +98,7 @@ class CombinedTests(unittest.TestCase):
         state = combined.get(self.store, combo.id).exports
         self.assertEqual(state[jobs.EXPORT_PDF]["status"], jobs.EXPORT_DONE)
         self.assertNotIn(jobs.EXPORT_PPTX, state)
-        directory = files.combined_dir(self.cfg, combo.id)
+        directory = files.combined_dir(self.store, combo.id)
         self.assertFalse((directory / files.DECK_FILE).exists())
         data = (directory / files.PDF_FILE).read_bytes()
         self.assertTrue(data.startswith(b"%PDF-1.4"))
@@ -111,7 +111,7 @@ class CombinedTests(unittest.TestCase):
         job = self.video("Solo", 2)
         exports.run_export(self.store, self.cfg, job.id, [jobs.EXPORT_PDF])
         self.assertEqual(jobs.get_job(self.store, job.id).exports[jobs.EXPORT_PDF]["status"], jobs.EXPORT_DONE)
-        data = (files.job_dir(self.cfg, job.id) / files.PDF_FILE).read_bytes()
+        data = (files.job_dir(self.store, job.id) / files.PDF_FILE).read_bytes()
         self.assertEqual(data.count(b"/Type /Page "), 2)
         self.assertNotIn(b"/UseOutlines", data)
 

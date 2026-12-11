@@ -21,6 +21,7 @@ def base_config() -> Config:
         static_dir="", language_file="", host="127.0.0.1", port=8010, secure_cookies=False,
         cookie_name="session", session_ttl_seconds=1, login_token_ttl_seconds=1, api_keys_enabled=True,
         api_key_ttl_seconds=1, secret_key="0" * 64,
+        session_max_age_seconds=1, multi_use_login_token_ttl_seconds=1, invite_links_enabled=True,
         google_redirect_url="http://localhost:8010/api/google/callback",
     )
 

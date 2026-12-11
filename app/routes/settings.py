@@ -26,7 +26,7 @@ from app.core.logs import KIND_ADMIN
 from app.core.yaml_edit import HandEditError
 from app.models import settings as settings_model
 from app.routes.admin import DateTime
-from app.routes.helpers import Refused, get_store
+from app.routes.helpers import Refused, get_control_store, get_store
 from app.routes.helpers import get_settings as holder
 from app.routes.logs import audit
 
@@ -93,7 +93,7 @@ class SettingsResult(Reply):
 )
 def get_settings(request: Request) -> SettingsSnapshot:
     snapshot = holder(request).snapshot()
-    shadowed = app_settings.shadowed_paths(settings_model.get_overrides(get_store(request)))
+    shadowed = app_settings.shadowed_paths(settings_model.get_overrides(get_control_store(request)))
     for section in snapshot["sections"]:
         for key in section["keys"]:
             key["overridden"] = key["key"] in shadowed

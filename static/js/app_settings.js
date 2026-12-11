@@ -1,5 +1,6 @@
-// The app's Settings screen (admins only): every app-wide setting, built from
-// /api/settings so a setting added in app/core/settings.py appears here
+// The app's Video settings screen (the owner only): every server-wide
+// setting, built from /api/owner/video-settings so a setting added in
+// app/core/settings.py appears here
 // with no change to this file -- only its label in language.yaml.
 //
 // Edits collect into one set of changes and go to the server together on
@@ -14,7 +15,7 @@ const AppSettings = {
 
   init( me ) {
     this.me = me;
-    if ( me.role !== "admin" ) return;
+    if ( !me.is_owner ) return;
     Dom.show( Dom.get( "app-settings-panel" ) , true );
     // Loaded the first time the screen is shown, and again on each return
     // unless there are unsaved edits.

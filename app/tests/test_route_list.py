@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 from app.apidocs import ADMIN, PUBLIC
 from app.apidocs.route import Reply, declared_of, route
-from app.core.security import RequireAdmin, RequireOwner
+from app.core.security import RequireAdmin
 from app.routes import _ambiguous, _order, admin, declared_routes, guards_of, meta
 
 
@@ -60,7 +60,7 @@ class RouteListTest(unittest.TestCase):
         self.assertEqual(len({(route.method, route.path) for route in listed}), len(listed))
         self.assertEqual(listed, sorted(listed, key=_order))
         self.assertEqual(declared_of(admin.create_user).guards, (RequireAdmin,))
-        self.assertEqual(declared_of(admin.create_user).errors, (400, 401, 403))
+        self.assertEqual(declared_of(admin.create_user).errors, (400, 401, 403, 409))
 
 
 if __name__ == "__main__":

@@ -110,7 +110,7 @@ class RequestIDTest(MonitoringTestCase):
             self.assertEqual(response.headers["x-frame-options"], "DENY")
             text = self.request("GET", "/metrics", key=self.admin_key, client=client).text
         self.assertIn('app_http_requests_total{method="POST",status_class="4xx"} 1\n', text)
-        logger = self.app.state.logs
+        logger = self.instance_log()  # the owner's own instance's log (spec INST-29)
         entries, _ = logger.read_day(logger.today(), logs.Query(response.headers["x-request-id"]))
         self.assertEqual([(entry["kind"], entry["request"]["status"]) for entry in entries], [(logs.KIND_REQUEST, 413)])
 
@@ -122,8 +122,8 @@ class RequestIDTest(MonitoringTestCase):
 
 
 class FindingTheLineTest(MonitoringTestCase):
-    def line_for(self, reference: str) -> dict:
-        logger = self.app.state.logs
+    def line_for(self, reference: str, logger: logs.Logger | None = None) -> dict:
+        logger = logger or self.app.state.logs
         entries, _ = logger.read_day(logger.today(), logs.Query(reference))
         self.assertEqual(len(entries), 1, entries)
         return entries[0]
@@ -144,14 +144,14 @@ class FindingTheLineTest(MonitoringTestCase):
                 reference = self.request(
                     "POST", "/api/account/rename", cookie=self.owner_cookie, body={"display_name": "New", "csrf_token": token}, client=client
                 ).headers["x-request-id"]
-        line = self.line_for(reference)
+        line = self.line_for(reference, self.instance_log())
         self.assertEqual(line["kind"], logs.KIND_ERROR)
         self.assertIn("rename", line["msg"])
 
     def test_an_audit_line_carries_it(self) -> None:
         with TestClient(self.app) as client:
             reference = self.request("GET", "/api/audited", cookie=self.owner_cookie, client=client).headers["x-request-id"]
-        logger = self.app.state.logs
+        logger = self.instance_log()
         entries, _ = logger.read_day(logger.today(), logs.Query(reference))
         self.assertEqual({entry["kind"] for entry in entries}, {logs.KIND_ADMIN, logs.KIND_REQUEST})
 
@@ -313,11 +313,12 @@ class MetricsSeriesTest(MonitoringTestCase):
         self.assertIn("app_http_requests_in_flight 1\n", self.scrape())
 
     def test_a_job_with_no_outcome_of_a_kind_is_left_out(self) -> None:
-        mark_started(self.store, "purge", utc_now())
-        mark_finished(self.store, "purge", utc_now(), "", "")
+        # Job records live in control.db.
+        mark_started(self.control, "purge", utc_now())
+        mark_finished(self.control, "purge", utc_now(), "", "")
         self.app.state.jobs.register("broken", 3600, lambda: ("", ""))
-        mark_started(self.store, "broken", utc_now())
-        mark_finished(self.store, "broken", utc_now(), "", "disk full")
+        mark_started(self.control, "broken", utc_now())
+        mark_finished(self.control, "broken", utc_now(), "", "disk full")
         text = self.scrape()
         self.assertRegex(text, r'app_job_last_success_timestamp_seconds\{job="purge"\} \d+\n')
         self.assertRegex(text, r'app_job_last_failure_timestamp_seconds\{job="broken"\} \d+\n')
@@ -358,12 +359,13 @@ class ReadyTest(MonitoringTestCase):
         self.assertEqual((response.status_code, response.json()), (503, {"ok": False}))
 
     def test_no_owner_is_not_ready(self) -> None:
-        self.store.delete(db.BUCKET_META, users.META_OWNER_KEY)
+        # Readiness reads control.db, which every sign-in passes through.
+        self.control.delete(db.BUCKET_META, users.META_OWNER_KEY)
         self.assertEqual(self.client.get("/api/ready").status_code, 503)
 
     def test_a_key_that_does_not_read_the_database_is_not_ready(self) -> None:
-        other = db.Store(self.store.path, "ab" * 32, True)
-        self.app.state.store = other
+        other = db.Store(self.control.path, "ab" * 32, True)
+        self.manager.control = other
         response = self.client.get("/api/ready")
         self.assertEqual((response.status_code, response.json()), (503, {"ok": False}))
 
@@ -377,7 +379,7 @@ class SlowReadyTest(unittest.IsolatedAsyncioTestCase):
 
     class Fixture:
         def __init__(self) -> None:
-            self.state = type("State", (), {"store": object()})()
+            self.state = type("State", (), {"instances": type("Manager", (), {"control": object()})()})()
 
     def request(self, state: object) -> Request:
         app = type("App", (), {"state": state})()

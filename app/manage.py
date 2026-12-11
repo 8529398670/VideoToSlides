@@ -2,11 +2,16 @@
 happen through the web UI, because they are needed before anyone can log in or
 at the point when nobody can.
 
-It opens the database directly, whether or not the server is running. SQLite
+It opens the databases directly, whether or not the server is running. SQLite
 in WAL mode allows that: readers never block, and a write here waits its turn
 behind the server's (up to the busy timeout) rather than failing. That is why
 this template has no control socket, unlike the Go one -- bolt hands its file
-to a single process, SQLite does not.
+to a single process, SQLite does not. Where the Go twin would ask the running
+server over its socket (restore-instance), this works on the files itself and
+gets its safety from the instance's lock (instances.Manager.take_offline).
+
+An account command acts on one database: control.db (the owner's own account,
+scope "c") or one instance's, chosen with --instance (see parse_scope).
 
 Every command goes through the same model functions the web routes use, so the
 rules hold whichever door a change comes through: disabling an account kills
@@ -21,7 +26,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from app.core import bootstrap, config, db, rotate, settings
+from app.core import bootstrap, config, db, instances, restore_instance, rotate, server_lock, settings
 from app.core import backup
 from app.core import logs
 from app.jobs import crops, files
@@ -35,7 +40,11 @@ from app.models import settings as settings_model
 USAGE = """manage -- account administration for VideoToSlides
 
 Usage:
-  bootstrap-admin --name "Ada"          create the first admin + login link
+  list-instances                        id, name, status of every instance
+  migrate-instances [--dry-run]         move a server from before instances into one (server stopped)
+  restore-instance --from path --yes [--instance id] [--key-file path]
+                                        put one instance's export back; the others keep serving
+  bootstrap-admin --name "Ada"          create the first owner-level admin + login link (the "c" account)
   create-login    --name "Grace" [--role admin|user|viewer] [--uses 5|unlimited] [--expires 7d|never]
   reissue-login   --user-id 3 [--uses 5|unlimited] [--expires 7d|never]
                                         fresh link for an existing user; once and
@@ -62,8 +71,9 @@ Usage:
                                         record a playlist's link and order on videos
                                         added before decks carried them
   backup          [--out path] [--include-key]
-                                        one file with the database, config.yaml and
-                                        storage, safe while the server runs
+                                        one file with control.db, every instance's
+                                        database and storage, and config.yaml, safe
+                                        while the server runs
   restore         --from path --yes [--key-file path]
                                         put a backup back; the server must be stopped
   rotate-key      --yes                 move to a new secret key; the server must be
@@ -84,15 +94,34 @@ the server's configured default.
 
 A backup leaves secret.key out unless --include-key says otherwise, so keep a
 copy of the key apart from your backups. Without it a backup cannot be read.
-restore keeps what it replaces beside it, as app.db.before-restore-<time>. A
-backup made under an older key needs --key-file, naming that key.
+restore keeps what it replaces beside it, as control.db.before-restore-<time>
+and instances.before-restore-<time>. A backup made under an older key needs
+--key-file, naming that key.
 
-rotate-key re-encrypts the database, two-factor secrets and the activity log,
-and everyone has to sign in again. The old key stays as
-secret.key.retired-<time>, because every backup made before it still needs it.
+restore-instance puts back one instance's export (the owner's Export on the
+instance, or its file from /api/owner/instances/<id>/export) and touches
+nothing else. It works with the server running: the instance goes offline,
+waiting up to 30 seconds for requests already inside it to finish -- if they
+do not, it is refused as still busy and left as it was -- and what it replaced
+is kept beside it, as instances/<id>.before-restore-<time>. --instance may
+name the instance the file is expected to hold.
 
-These work whether or not the server is running, except restore and rotate-key:
-the database is opened directly, which SQLite's WAL mode makes safe alongside a live server.
+rotate-key re-encrypts control.db, every instance's database, two-factor
+secrets and the activity logs, and everyone has to sign in again. The old key
+stays as secret.key.retired-<time>, because every backup made before it still
+needs it.
+
+Global flag, before or after the command name:
+  --instance <id>                       which instance's accounts a command acts on.
+                                        Needed for the account commands when there is more
+                                        than one active instance; --instance c is the owner's
+                                        own account. bootstrap-admin, transfer-owner,
+                                        list-instances and portal-connect without --instance
+                                        use the owner's account.
+
+These work whether or not the server is running, except restore, migrate-instances
+and rotate-key: the databases are opened directly, which SQLite's WAL mode makes safe
+alongside a live server.
 
 Every command reads the same config.yaml and secret.key as the server (see
 "paths" for which). secret.key in particular must hold the key the data was
@@ -122,6 +151,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m app manage", description=USAGE,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True, metavar="command")
+
+    commands.add_parser("list-instances", help="id, name, status of every instance")
+
+    p = commands.add_parser("migrate-instances", help="move a server from before instances into one; the server must be stopped")
+    p.add_argument("--dry-run", action="store_true", help="say what would be moved, and move nothing")
+
+    p = commands.add_parser("restore-instance", help="put one instance's export back; the others keep serving")
+    p.add_argument("--from", dest="source", required=True, help="the instance export (.tar.gz)")
+    p.add_argument("--key-file", default="", help="the secret.key the export was made with, if it is not the current one")
+    p.add_argument("--yes", action="store_true", help="confirm: the instance's database and files are replaced")
 
     p = commands.add_parser("bootstrap-admin", help="create the first admin + login link")
     p.add_argument("--name", required=True, help="display name for the first admin")
@@ -197,7 +236,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--url", required=True, help="the playlist (or channel tab) URL")
     p.add_argument("--user-id", type=int, default=None, help="only this user's jobs (default: everyone's)")
 
-    p = commands.add_parser("backup", help="one file with the database, config.yaml and storage")
+    p = commands.add_parser("backup", help="one file with control.db, every instance and config.yaml")
     p.add_argument("--out", default="", help="a file to write, or a folder to write into (default: the backups folder)")
     p.add_argument("--include-key", action="store_true", help="put secret.key in the backup: anyone with the file can then read everything")
 
@@ -219,7 +258,32 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def parse_scope(arguments: list[str]) -> tuple[str, list[str]]:
+    """Take --instance <id> (or --instance=<id>) out of the arguments, wherever
+    it stands, so no command has to know about it. The scope is an instance id,
+    "c" for the owner's own account, or "" for the one active instance."""
+    scope = ""
+    rest: list[str] = []
+    index = 0
+    while index < len(arguments):
+        argument = arguments[index]
+        if argument in ("--instance", "-instance"):
+            if index + 1 >= len(arguments):
+                raise ManageError("--instance needs an instance id, or c for the owner's own account")
+            index += 1
+            scope = arguments[index]
+        elif argument.startswith("--instance="):
+            scope = argument.removeprefix("--instance=")
+        else:
+            rest.append(argument)
+        index += 1
+    if scope and scope != instances.CONTROL_SCOPE and not instances.valid_iid(scope):
+        raise ManageError("--instance must be an instance id, or c for the owner's own account")
+    return scope, rest
+
+
 def run(arguments: list[str]) -> None:
+    scope, arguments = parse_scope(arguments)
     args = build_parser().parse_args(arguments)
     try:
         cfg = config.load()
@@ -247,53 +311,133 @@ def run(arguments: list[str]) -> None:
     if cfg.rotation_pending:
         raise ManageError(config.ROTATION_PENDING_MESSAGE)
 
-    # "restore" replaces the database, so it must not depend on opening it --
+    # "restore" replaces the databases, so it must not depend on opening them --
     # it has to work on a database too damaged for anything else to read.
     if args.command == "restore":
         command_restore(cfg, args)
         return
 
-    store = db.open_store(cfg.database_path, cfg.secret_key, cfg.encrypt_at_rest, cfg.app_dir / config.SERVER_LOCK_NAME)
-    # A database written before the owner marker existed gets one here too,
-    # so the owner rules hold for commands run before the server's first boot
-    # on the new version.
-    users.ensure_owner(store)
-    # Say where this went. stderr, so piping list-users stays clean.
-    print(f"[manage] database at {cfg.database_path}", file=sys.stderr)
+    # "restore-instance" takes its instance from the file, so it needs no scope.
+    if args.command == "restore-instance":
+        command_restore_instance(cfg, scope, args)
+        return
 
-    handlers = {
-        "bootstrap-admin": command_bootstrap_admin,
-        "create-login": command_create_login,
-        "reissue-login": command_reissue_login,
-        "list-users": command_list_users,
-        "set-disabled": command_set_disabled,
-        "revoke-access": command_revoke_access,
-        "delete-user": command_delete_user,
-        "transfer-owner": command_transfer_owner,
-        "list-keys": command_list_keys,
-        "create-key": command_create_key,
-        "portal-connect": command_portal_connect,
-        "revoke-key": command_revoke_key,
-        "delete-key": command_delete_key,
-        "create-invite": command_create_invite,
-        "list-jobs": command_list_jobs,
-        "requeue-job": command_requeue_job,
-        "detect-builds": command_detect_builds,
-        "crop-job": command_crop_job,
-        "link-playlist": command_link_playlist,
-        "backup": command_backup,
-    }
+    # "migrate-instances" works on the files, so the server must be stopped and
+    # nothing may have opened the database first.
+    if args.command == "migrate-instances":
+        command_migrate_instances(cfg, args)
+        return
+
+    # The owner's account lives in control.db, so these never take their scope
+    # from the instance flag's absence.
+    if args.command in ("bootstrap-admin", "transfer-owner", "list-instances"):
+        scope = scope or instances.CONTROL_SCOPE
+        if args.command != "list-instances" and scope != instances.CONTROL_SCOPE:
+            raise ManageError(f"{args.command} acts on the owner's account, so it takes no --instance other than c")
+    elif args.command == "portal-connect":
+        scope = scope or instances.CONTROL_SCOPE
+
     try:
-        handlers[args.command](store, cfg, args)
-    except (
-        backup.BackupError,
-        db.DecodeError,
-        credentials.OwnerProtectedError,
-        users.NotAdminError,
-        invite_links.BadInviteLinkError,
-        invite_links.InviteNotAdminError,
-    ) as error:
+        manager = instances.Manager.open(cfg)
+    except (RuntimeError, db.DecodeError) as error:
         raise ManageError(str(error)) from None
+    try:
+        # A database written before the owner marker existed gets one here too,
+        # so the owner rules hold for commands run before the server's first
+        # boot on the new version.
+        users.ensure_owner(manager.control)
+
+        # Container-wide: they take no scope, so a server with several
+        # instances needs no --instance for them.
+        if args.command in ("list-instances", "backup"):
+            print(f"[manage] databases in {cfg.app_dir}", file=sys.stderr)
+            try:
+                {"list-instances": command_list_instances, "backup": command_backup}[args.command](manager, cfg, args)
+            except (backup.BackupError, instances.InstanceError) as error:
+                raise ManageError(str(error)) from None
+            return
+
+        store, release = resolve_scope(manager, scope)
+        try:
+            # Say where this went. stderr, so piping list-users stays clean.
+            print(f"[manage] database in {cfg.app_dir}{scope_note(scope)}", file=sys.stderr)
+            handlers = {
+                "bootstrap-admin": command_bootstrap_admin,
+                "create-login": command_create_login,
+                "reissue-login": command_reissue_login,
+                "list-users": command_list_users,
+                "set-disabled": command_set_disabled,
+                "revoke-access": command_revoke_access,
+                "delete-user": command_delete_user,
+                "transfer-owner": command_transfer_owner,
+                "list-keys": command_list_keys,
+                "create-key": command_create_key,
+                "portal-connect": command_portal_connect,
+                "revoke-key": command_revoke_key,
+                "delete-key": command_delete_key,
+                "create-invite": command_create_invite,
+            }
+            # This app's own commands work on one instance's videos; the
+            # Video settings they apply are the whole server's, in control.db.
+            video_handlers = {
+                "list-jobs": command_list_jobs,
+                "requeue-job": command_requeue_job,
+                "detect-builds": command_detect_builds,
+                "crop-job": command_crop_job,
+                "link-playlist": command_link_playlist,
+            }
+            try:
+                if args.command in video_handlers:
+                    if store is manager.control:
+                        raise ManageError(f"{args.command} works on an instance's videos: name one with --instance <id>")
+                    video_handlers[args.command](store, manager.control, cfg, args)
+                else:
+                    handlers[args.command](store, cfg, args)
+            except (
+                backup.BackupError,
+                db.DecodeError,
+                credentials.OwnerProtectedError,
+                users.NotAdminError,
+                invite_links.BadInviteLinkError,
+                invite_links.InviteNotAdminError,
+            ) as error:
+                raise ManageError(str(error)) from None
+        finally:
+            release()
+    finally:
+        manager.close()
+
+
+def resolve_scope(manager: instances.Manager, scope: str):
+    """Turn a scope -- "c" for control.db, an instance id, or empty -- into the
+    database to act on, and the function that gives it back. Empty means the
+    one active instance, and is refused when there are several."""
+    if scope == instances.CONTROL_SCOPE:
+        return manager.control, lambda: None
+    iid = scope
+    if not iid:
+        only = manager.only()
+        if only is None:
+            raise ManageError(
+                f"this server has {len(manager.active())} instances: name one with --instance <id>, "
+                "or --instance c for the owner's own account"
+            )
+        iid = only
+    try:
+        return manager.acquire(iid)
+    except instances.Offline:
+        raise ManageError("instance is offline") from None
+    except instances.InstanceError:
+        raise ManageError("no such instance") from None
+
+
+def scope_note(scope: str) -> str:
+    """Which account space a command is acting in."""
+    if not scope:
+        return ", the only instance"
+    if scope == instances.CONTROL_SCOPE:
+        return ", the owner's own account (c)"
+    return f", instance {scope}"
 
 
 def require_user(store: db.Store, user_id: int) -> users.User:
@@ -509,21 +653,31 @@ def command_delete_key(store: db.Store, cfg: config.Config, args: argparse.Names
     print(f"api key {key.id} ({key.name!r}, owner #{key.user_id}) deleted -- it stops working immediately")
 
 
-def command_backup(store: db.Store, cfg: config.Config, args: argparse.Namespace) -> None:
-    result = backup.create(store, cfg, out=args.out, include_key=args.include_key)
-    print(f"Backup written: {result.path} ({result.size} bytes)")
+def command_backup(manager: instances.Manager, cfg: config.Config, args: argparse.Namespace) -> None:
+    result = backup.create(manager, cfg, out=args.out, include_key=args.include_key)
+    print(f"Backup written: {result.path} ({result.size} bytes, {len(result.manifest.instances)} instances)")
     if result.manifest.contains_key:
         print("WARNING: it includes secret.key. Anyone holding this file can read all the data.")
     else:
         print(f"secret.key is NOT in it. It needs the key with fingerprint {result.manifest.key_fingerprint}:")
         print("keep a copy of secret.key somewhere safe, apart from this file.")
     if not result.manifest.encrypt_at_rest:
-        print("server.encrypt_at_rest is off, so the database in this backup is not encrypted.")
+        print("server.encrypt_at_rest is off, so the databases in this backup are not encrypted.")
+
+
+def command_list_instances(manager: instances.Manager, cfg: config.Config, args: argparse.Namespace) -> None:
+    rows = manager.list()
+    if not rows:
+        print("No instances yet.")
+        return
+    print(f"{'ID':<14} {'NAME':<30} STATUS")
+    for row in rows:
+        print(f"{row.iid:<14} {row.name:<30} {row.status}")
 
 
 def command_restore(cfg: config.Config, args: argparse.Namespace) -> None:
     if not args.yes:
-        raise ManageError("restore replaces the database and storage; pass --yes to confirm")
+        raise ManageError("restore replaces the databases and storage; pass --yes to confirm")
     try:
         result = backup.restore(cfg, args.source, key_file=args.key_file)
     except backup.BackupError as error:
@@ -534,10 +688,61 @@ def command_restore(cfg: config.Config, args: argparse.Namespace) -> None:
         print("Everyone has to sign in again, because their cookies were sealed with the other key.")
     if result.saved_database:
         print(f"The database it replaced: {result.saved_database}")
+    if result.saved_instances:
+        print(f"The instances it replaced: {result.saved_instances}")
     if result.saved_storage:
         print(f"The storage it replaced:  {result.saved_storage}")
     if result.saved_config:
         print(f"config.yaml was left as it is; the backup's copy is at {result.saved_config}")
+
+
+def command_restore_instance(cfg: config.Config, scope: str, args: argparse.Namespace) -> None:
+    """Put one instance's export back (spec INST-38). This template has no
+    control socket: the files are worked on here, with the server running or
+    not, and the instance's lock (instances.Manager.take_offline) is what keeps
+    a running server out while it is swapped."""
+    if not args.yes:
+        raise ManageError("restore-instance replaces one instance's database and files; pass --yes to confirm")
+    if scope == instances.CONTROL_SCOPE:
+        raise ManageError("restore-instance restores an instance, not the owner's account: --instance names the instance the file holds")
+    try:
+        manager = instances.Manager.open(cfg)
+    except (RuntimeError, db.DecodeError) as error:
+        raise ManageError(str(error)) from None
+    try:
+        print(f"[manage] opened {instances.control_path(cfg.app_dir)} directly", file=sys.stderr)
+        try:
+            result = restore_instance.restore(
+                manager, cfg, str(Path(args.source).absolute()), iid=scope,
+                key_file=str(Path(args.key_file).absolute()) if args.key_file else "",
+            )
+        except instances.Busy:
+            raise ManageError("refused: the instance is still busy (requests in it did not finish within the wait); it was left as it was -- try again") from None
+        except instances.Offline:
+            raise ManageError("refused: the instance is already being restored") from None
+        except (backup.BackupError, instances.InstanceError) as error:
+            raise ManageError(str(error)) from None
+    finally:
+        manager.close()
+    print(f"Restored instance {result.manifest.instance} from the export made {result.manifest.created_at}.")
+    if result.rekeyed:
+        print("It was made under another key and has been moved onto the current one.")
+    print(f"Its database and files from before: {result.saved}")
+    print("Links, keys and sessions are as they were when the export was made: revoke any ended since.")
+
+
+def command_migrate_instances(cfg: config.Config, args: argparse.Namespace) -> None:
+    """Move a server from before instances into one with a single instance. It
+    works on the files, so it runs with the server stopped and before anything
+    opens the database."""
+    if server_lock.held(cfg.app_dir / config.SERVER_LOCK_NAME):
+        raise ManageError("the server is running: stop it before migrating")
+    from app.core import instances_migrate
+
+    try:
+        instances_migrate.move_legacy(cfg, dry_run=args.dry_run)
+    except (RuntimeError, OSError, instances.InstanceError) as error:
+        raise ManageError(str(error)) from None
 
 
 def command_rotate_key(cfg: config.Config, args: argparse.Namespace) -> None:
@@ -558,7 +763,7 @@ def command_rotate_key(cfg: config.Config, args: argparse.Namespace) -> None:
         return
     print(f"The data is on the new key (fingerprint {result.new_fingerprint}, was {result.old_fingerprint}).")
     if cfg.encrypt_at_rest:
-        print(f"Re-encrypted the database and {result.log_files} log files.")
+        print(f"Re-encrypted control.db, every instance's database and {result.log_files} log files.")
     if args.new_key_file:
         return
     print(f"The new key is in {cfg.secret_file}: back it up.")
@@ -591,7 +796,7 @@ def command_logs(cfg: config.Config, args: argparse.Namespace) -> None:
         raise ManageError("--day must be a date like 2026-11-02") from None
     for record in records:
         print(json.dumps(record, ensure_ascii=False))
-def command_list_jobs(store: db.Store, cfg: config.Config, args: argparse.Namespace) -> None:
+def command_list_jobs(store: db.Store, control: db.Store, cfg: config.Config, args: argparse.Namespace) -> None:
     found = jobs.list_jobs(store)
     if args.user_id is not None:
         found = [job for job in found if job.user_id == args.user_id]
@@ -601,11 +806,11 @@ def command_list_jobs(store: db.Store, cfg: config.Config, args: argparse.Namesp
     row = "{:<6} {:<6} {:<11} {:>6}  {:<40} {}"
     print(row.format("JOB", "OWNER", "STATUS", "SLIDES", "TITLE", "IMAGES"))
     for job in found:
-        images = files.slides_dir(cfg, job.id) if job.slides else ""
+        images = files.slides_dir(store, job.id) if job.slides else ""
         print(row.format(job.id, f"#{job.user_id}", job.status, len(job.slides), job.title[:40], images))
 
 
-def command_requeue_job(store: db.Store, cfg: config.Config, args: argparse.Namespace) -> None:
+def command_requeue_job(store: db.Store, control: db.Store, cfg: config.Config, args: argparse.Namespace) -> None:
     """The running server's dispatcher picks it up within a few seconds."""
     job = jobs.retry_job(store, args.job_id)
     if job is None:
@@ -613,7 +818,7 @@ def command_requeue_job(store: db.Store, cfg: config.Config, args: argparse.Name
     print(f"job {job.id} queued again")
 
 
-def command_detect_builds(store: db.Store, cfg: config.Config, args: argparse.Namespace) -> None:
+def command_detect_builds(store: db.Store, control: db.Store, cfg: config.Config, args: argparse.Namespace) -> None:
     """Re-run only the build-step stage on a finished job's slide images, using
     the motion map its scan saved. For checking a change to the BUILD_*
     tunables without reprocessing the video. Jobs made before motion maps
@@ -625,8 +830,8 @@ def command_detect_builds(store: db.Store, cfg: config.Config, args: argparse.Na
         # Its slides are every level's at once; build steps are per level.
         raise ManageError(f"job {job.id} was captured at every level -- run it again instead: "
                           f"python -m app manage requeue-job --job-id {job.id}")
-    settings.apply_tunables(settings_model.get_overrides(store))
-    directory = files.job_dir(cfg, job.id)
+    settings.apply_tunables(settings_model.get_overrides(control))
+    directory = files.job_dir(store, job.id)
     motion = runner.load_motion(directory)
     if motion is None:
         raise ManageError(f"job {job.id} has no motion map (made before build detection) -- run it again: "
@@ -644,17 +849,17 @@ def command_detect_builds(store: db.Store, cfg: config.Config, args: argparse.Na
     print(f"job {job.id}: {len(slides) - len(kept)} build step(s); deck slides: {kept}")
 
 
-def command_crop_job(store: db.Store, cfg: config.Config, args: argparse.Namespace) -> None:
+def command_crop_job(store: db.Store, control: db.Store, cfg: config.Config, args: argparse.Namespace) -> None:
     """Cut a finished job's slides to the detected slide area -- what Review's
     Crop -> Detect -> Apply does -- after tuning the CROP_* tunables, or undo
     a crop with --off."""
     job = jobs.get_job(store, args.job_id)
     if job is None or job.status != jobs.STATUS_READY or not job.slides:
         raise ManageError(f"job {args.job_id} does not exist or is not finished")
-    settings.apply_tunables(settings_model.get_overrides(store))
+    settings.apply_tunables(settings_model.get_overrides(control))
     box = None
     if not args.off:
-        found = crops.detect(cfg, job)
+        found = crops.detect(store, job)
         print(f"job {job.id}: {found.reason}")
         if found.box is None:
             return
@@ -666,7 +871,7 @@ def command_crop_job(store: db.Store, cfg: config.Config, args: argparse.Namespa
     print(f"job {job.id}: slides are {updated.width}x{updated.height}" + ("" if box else " (full frames)"))
 
 
-def command_link_playlist(store: db.Store, cfg: config.Config, args: argparse.Namespace) -> None:
+def command_link_playlist(store: db.Store, control: db.Store, cfg: config.Config, args: argparse.Namespace) -> None:
     """Videos added before jobs kept their playlist have no playlist link or
     position for the deck's notes. This reads the playlist from YouTube and
     fills both in on every job whose video is in it -- matched by video id,
@@ -706,7 +911,8 @@ def command_paths(cfg: config.Config) -> None:
     print(f"{'project dir':<14} {cfg.project_dir}  (relative paths in the config start here)")
     print(f"{'url':<14} {cfg.url}  (from {cfg.url_source})")
     print(f"{'app dir':<14} {cfg.app_dir}")
-    print(f"{'database':<14} {cfg.database_path}  (plus -wal and -shm files while in use)")
+    print(f"{'control':<14} {instances.control_path(cfg.app_dir)}  (the owner and the instance registry; plus -wal and -shm files while in use)")
+    print(f"{'instances':<14} {cfg.app_dir / instances.DIR_NAME}  (one folder per instance: app.db and storage)")
     print(f"{'storage':<14} {cfg.storage_dir}")
     print(f"{'logs':<14} {cfg.logs.dir}")
     print(f"{'backups':<14} {cfg.backups.dir}")
@@ -721,9 +927,9 @@ def command_paths(cfg: config.Config) -> None:
     print("")
     print(f"Change any of these in {cfg.config_file} (server.app_dir moves the app dir).")
     if cfg.secret_file.parent == cfg.app_dir:
-        print("Back up the app dir as a unit -- app.db is unreadable without secret.key.")
+        print("Back up the app dir as a unit -- the databases are unreadable without secret.key.")
     else:
         print("secret.key is NOT in the app dir. Back up config.yaml, secret.key and the app")
-        print("dir together; app.db is unreadable without secret.key.")
-    print("`manage backup` is safe while the server runs. Copying app.db by hand is not: the")
-    print("copy can miss writes still in app.db-wal.")
+        print("dir together; the databases are unreadable without secret.key.")
+    print("`manage backup` is safe while the server runs. Copying a database by hand is not: the")
+    print("copy can miss writes still in its -wal file.")

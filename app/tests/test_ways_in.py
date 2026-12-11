@@ -102,10 +102,10 @@ class WaysInTest(RoutesTestCase):
             status, reply = self.send(alice, "/api/account/login-link")
             self.assertEqual(status, 200, reply)
             self.assertEqual(self.redeem(self.browser(), reply["login_path"])[0], 200)
-        logger = self.app.state.logs
+        logger = self.instance_log()
         entries, _ = logger.read_day(logger.today(), logs.Query("kind:auth"))
         mine = [entry for entry in entries if entry.get("actor", {}).get("user_id") == self.user.id]
-        issued = [entry for entry in mine if entry.get("msg") == "signed in with a link issued by Owner"]
+        issued = [entry for entry in mine if entry.get("msg") == f"signed in with a link issued by {self.owner.display_name}"]
         plain = [entry for entry in mine if entry.get("msg") == "signed in with a login link"]
         self.assertEqual([entry.get("detail") for entry in issued], [{"issued_by": self.owner.id}])
         self.assertEqual([entry.get("detail") for entry in plain], [None, None])

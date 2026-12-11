@@ -16,7 +16,7 @@ try:
 except (ImportError, RuntimeError) as missing:  # Starlette raises RuntimeError
     raise unittest.SkipTest(f"needs httpx2 (pip install httpx2): {missing}")
 
-from app.core import assets, db, encryption, language
+from app.core import assets, db, encryption, instances, language
 from app.core import config_live
 from app.core.static_files import StaticServer
 from app.main import build_app
@@ -34,14 +34,17 @@ class SettingsRoutesTest(unittest.TestCase):
         cfg = self.holder.boot()
         cfg.app_dir.mkdir(parents=True, exist_ok=True)
         (cfg.app_dir / "logs").mkdir(exist_ok=True)
-        store = db.open_store(cfg.database_path, cfg.secret_key, cfg.encrypt_at_rest)
-        owner = users.create_user(store, "Owner", users.ROLE_ADMIN)
-        users.ensure_owner(store)
+        # One instance, whose owner seat is the owner here (the way a server runs).
+        manager = instances.Manager.open(cfg)
+        self.addCleanup(manager.close)
+        store, release = manager.acquire(manager.create("Test").iid)
+        self.addCleanup(release)
+        owner = users.get_user(store, users.get_owner_id(store))
         other = users.create_user(store, "Other admin", users.ROLE_ADMIN)
         self.key, _ = api_keys.issue_api_key(store, owner.id, "admin", users.ROLE_ADMIN, 3600)
 
         bundle = assets.resolve(cfg.static_dir, cfg.language_file)
-        app = build_app(self.holder, store, language.parse(bundle.language_yaml), StaticServer(bundle.static_dir))
+        app = build_app(self.holder, manager, language.parse(bundle.language_yaml), StaticServer(bundle.static_dir))
         self.client = TestClient(app)
         self.owner = self.session(store, cfg, owner.id)
         self.other = self.session(store, cfg, other.id)

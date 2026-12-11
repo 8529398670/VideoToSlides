@@ -43,7 +43,7 @@ async def _serve(request: Request, directory_of) -> Response:
     name = None if job is None else _slide_file(job, request.path_params.get("n", ""))
     if job is None or name is None:
         return not_found("no such slide")
-    path: Path = directory_of(get_config(request), job.id) / name
+    path: Path = directory_of(get_store(request), job.id) / name
     if not path.is_file():
         return not_found("no such slide")
     return FileResponse(path, media_type="image/jpeg", headers={"cache-control": IMAGE_CACHE})
@@ -62,7 +62,7 @@ async def thumb_image(request: Request, body: SlidePath) -> Response:
 @route("GET /api/jobs/{job_id}/frames/{n}", summary="A slide's uncropped frame", tag=TAG, reply_type="image/jpeg", errors=(404,), mcp_http=PAGE_ONLY)
 async def frame_image(request: Request, body: SlidePath) -> Response:
     """The uncropped capture, for drawing a crop on in Review."""
-    return await _serve(request, lambda cfg, job_id: runner.frames_dir(files.job_dir(cfg, job_id)))
+    return await _serve(request, lambda store, job_id: runner.frames_dir(files.job_dir(store, job_id)))
 
 
 class PeekQuery(JobPath):

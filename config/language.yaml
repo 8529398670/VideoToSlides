@@ -46,9 +46,17 @@ nav:
   logs: "Logs"
   app_settings: "Video settings"
   settings: "Server"
+  # The owner's control session: every instance.
+  owner_heading: "Owner"
+  instances: "Instances"
 
 # Short confirmations shown as a toast at the bottom of the screen.
 ui:
+  # Sizes, as Dom.size writes them.
+  size_b: "{count} B"
+  size_kb: "{count} KB"
+  size_mb: "{count} MB"
+  size_gb: "{count} GB"
   saved: "Saved."
   copied: "Copied."
   copy: "Copy"
@@ -404,6 +412,7 @@ admin:
   role_user: "user"
   role_viewer: "viewer"
   role_admin: "admin"
+  role_instance_admin: "instance admin"
   create_button: "Create login link"
   link_notice: "{summary}. Send it now: it is shown once and cannot be recovered, and any earlier link for this person has stopped working."
   copy_button: "Copy"
@@ -428,6 +437,7 @@ admin:
   # {name} is replaced with the account's display name.
   revoke_confirm: "End every session, login link and API key that {name} has? The account stays enabled; send them a new link to let them back in."
   make_admin_confirm: "Make {name} an admin? They can then manage accounts. This signs them out everywhere and stops their login link, so send them a new link. They can no longer sign in through an invite link."
+  make_instance_admin_confirm: "Make {name} an instance admin? They can then manage every account here, admins included. This signs them out everywhere, so send them a new link."
   make_user_confirm: "Take admin rights from {name}? It applies at once. Their admin API keys drop to user level, and invite links they made stop working until they are an admin again."
   role_changed_toast: "{name} is now: {role}"
   # The Role column's picker, and the question before a change.
@@ -660,7 +670,7 @@ admin_keys:
 # kind_* label both the filter buttons and each row's badge.
 logs:
   heading: "Logs"
-  description: "Everything this app has recorded: every request, every sign-in and admin action, and what people did on the page. Only you, the owner, can see this. Typed values, passwords and links are never recorded."
+  description: "Everything this app has recorded: every request, every sign-in and admin action, and what people did on the page. Only the owner and the instance admins can see it. Typed values, passwords and links are never recorded."
   search_label: "Search"
   search_placeholder: "Search, e.g. status:5xx user:ana -kind:request"
   search_help: "Words match anywhere. Narrow with kind: user: status: path: ip: level: action: — commas mean or (kind:auth,admin), a leading minus excludes."
@@ -683,6 +693,8 @@ logs:
   encrypted: "Encrypted on disk."
   not_encrypted: "Not encrypted on disk."
   dropped: "{count} entries dropped under load since start."
+  # An instance admin's line under the log: its settings are the owner's.
+  used_line: "This log takes {used}."
   no_matches: "Nothing matches."
   # The calendar that picks which day shows. {date} is a day, {count} a number.
   calendar_label: "Pick a day"
@@ -724,6 +736,62 @@ logs:
   anonymous: "signed out"
   via_key: "(API key)"
   via_named_key: "· key {name}"
+
+# The owner's Instances screen (static/js/instances.js; spec 14-instances.md).
+# Only the owner's control session sees it. {name} is an instance's name.
+instances:
+  heading: "Instances"
+  description: "Each instance is a separate set of accounts and data. Nobody in one can see another, or learn that it exists."
+  create_heading: "New instance"
+  name_label: "Name"
+  admin_name_label: "Its first instance admin"
+  admin_name_placeholder: "Instance admin"
+  create_button: "Create instance"
+  created_notice: "{name} is ready. Send this login link to its instance admin now: it is shown once."
+  empty: "No instances yet."
+  table_name: "Instance"
+  table_status: "Status"
+  table_accounts: "Accounts"
+  table_storage: "Storage"
+  table_created: "Created"
+  table_actions: "Actions"
+  status_active: "Active"
+  status_archived: "Archived"
+  status_offline: "Being restored"
+  status_purged: "Deleted"
+  # {free} and {total} are sizes.
+  disk_line: "{free} free of {total} on this server's disk."
+  enter_button: "Open"
+  back_button: "Back to Instances"
+  admins_button: "Instance admins"
+  admins_heading: "Instance admins of {name}"
+  admins_label: "Accounts"
+  admins_help: "Ticked accounts manage everyone in this instance. Unticking one makes it an admin."
+  rename_button: "Rename"
+  rename_heading: "Rename instance"
+  limits_button: "Limits"
+  limits_heading: "Limits for {name}"
+  max_accounts_label: "Most accounts"
+  storage_mb_label: "Most file storage (MB)"
+  requests_label: "Most requests a minute"
+  default_help: "0 uses the server's default."
+  sign_in_button: "Sign-in"
+  sign_in_heading: "Sign-in for {name}"
+  invite_links_off_label: "No invite links here"
+  api_keys_off_label: "No API keys here"
+  export_button: "Download"
+  export_heading: "Download {name}"
+  include_key_label: "Include its key"
+  include_key_help: "With its key, the file opens without this server, so anyone holding it can read every account and file in it. Without, only this server can open it."
+  archive_button: "Archive"
+  archive_confirm: "Archive {name}? Everyone in it is signed out and no link or key works. You can bring it back until it is deleted for good."
+  restore_button: "Bring back"
+  legacy_heading: "Links from before instances"
+  legacy_text: "Login links, API keys and browsers from before instances still work, in the instance they were moved into. Turn them off once nobody uses them."
+  legacy_used: "{count} of them used in the last 30 days."
+  legacy_used_none: "None of them used in the last 30 days."
+  legacy_end_button: "Turn them off"
+  legacy_end_confirm: "Turn off every link, key and sign-in from before instances? Anyone still using one will need a new one."
 
 # The Settings screen (owner only; static/js/settings.js): config.yaml, one
 # field per setting. Placeholders in {braces} are filled in by the page. The
@@ -920,7 +988,7 @@ export:
   google_as: "Saved to the Google Drive of {email}."
   google_will_connect: "You'll sign in to Google once; the deck is then created in your Google Drive."
   google_needs_setup: "Google Slides isn't set up on this server yet."
-  google_ask_admin: "Google Slides isn't set up on this server yet — ask an admin."
+  google_ask_admin: "Google Slides isn't set up on this server yet — ask the server's owner."
   setup_button: "Set up Google Slides"
   choose_one: "Pick at least one: Google Slides, PowerPoint or PDF."
   review_button: "Review slides first"
@@ -1158,14 +1226,15 @@ google:
   copied_notice: "Copied."
   noscope_notice: "Google didn't give this app access to Drive, so it can't create decks. Connect again, and on Google's screen tick the box for “See, edit, create and delete only the specific Google Drive files you use with this app”."
   not_set_up_admin: "Google Slides isn't set up on this server yet."
-  setup_button: "Set it up in Settings"
-  not_set_up_user: "Google Slides isn't set up on this server yet. Ask an admin to set it up."
+  setup_button: "Set it up in Video settings"
+  not_set_up_user: "Google Slides isn't set up on this server yet. Ask the server's owner to set it up."
 
-# The app's own Settings screen (any admin): stored in the database, and wins
-# over config.yaml. `settings:` above is the owner's config.yaml screen.
+# The app's own Video settings screen (the owner only, for the whole server):
+# stored in control.db, and wins over config.yaml. `settings:` above is the
+# owner's config.yaml screen.
 app_settings:
   heading: "Settings"
-  description: "Settings for everyone using this app. Changes apply to videos processed after you save; nothing needs a restart. Defaults come from config.yaml (the Server screen) and app/pipeline/tunables.py; a value set here wins."
+  description: "Settings for the whole server: every instance and everyone in it. Changes apply to videos processed after you save; nothing needs a restart. Defaults come from config.yaml (the Server screen) and app/pipeline/tunables.py; a value set here wins."
   save_button: "Save changes"
   discard_button: "Discard"
   saved_notice: "Saved. New jobs use these settings."

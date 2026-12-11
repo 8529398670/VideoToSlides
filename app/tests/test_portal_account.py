@@ -47,7 +47,8 @@ class PortalAccountTest(RoutesTestCase):
         # The accounts list says which account is a service account.
         _, listed = self.call("GET", "/api/admin/users", cookie=self.owner_cookie)
         for row in listed["users"]:
-            self.assertEqual(row["kind"], "service" if row["id"] == user_id else "person", row)
+            want = "service" if row["id"] == user_id else "owner" if row["owner"] else "person"
+            self.assertEqual(row["kind"], want, row)
 
         # The key lifetime is required, 1-365 days.
         for body in ({"days": 0}, {"days": 366}, {}):

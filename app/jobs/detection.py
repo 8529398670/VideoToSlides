@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.core.config import Config
+from app.core.db import Store
 from app.jobs import files
 from app.models import jobs
 from app.pipeline import detect, levels, runner, scan
@@ -13,7 +13,7 @@ from app.pipeline import detect, levels, runner, scan
 MAX_TIMES = 2000
 
 
-def preview(cfg: Config, job: jobs.Job, choice: dict[str, Any]) -> dict[str, Any]:
+def preview(store: Store, job: jobs.Job, choice: dict[str, Any]) -> dict[str, Any]:
     """{available, estimate, values, times, exact?}. estimate counts captures
     before duplicate filtering, which only ever lowers it -- except for a job
     captured at every level, where it is the slides that level keeps (exact). available is False when
@@ -36,7 +36,7 @@ def preview(cfg: Config, job: jobs.Job, choice: dict[str, Any]) -> dict[str, Any
                 "times": [round(slide["captured_sec"], 2) for slide in kept[:MAX_TIMES]],
             }
     interval = levels.interval_of(choice)
-    timeline = None if interval else runner.load_timeline(files.job_dir(cfg, job.id))
+    timeline = None if interval else runner.load_timeline(files.job_dir(store, job.id))
     with levels.applied(None):  # the calibrated values, not another request's
         base_cuts = scan.candidates_from_timeline(timeline) if timeline is not None else []
         values = levels.resolve(choice)

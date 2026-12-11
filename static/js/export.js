@@ -128,7 +128,8 @@ const Export = {
       if ( !pptx.checked && !Dom.get( "export-pdf" ).checked ) pptx.checked = true;
     }
     let note = "";
-    const admin = Boolean( this.me && this.me.role === "admin" );
+    // Only the owner can set Google up (Video settings is the whole server's).
+    const admin = Boolean( this.me && this.me.is_owner );
     if ( google.connected ) note = I18n.format( "export.google_as" , { email: google.email || "" } );
     else if ( google.enabled ) note = I18n.get( "export.google_will_connect" );
     else note = I18n.get( admin ? "export.google_needs_setup" : "export.google_ask_admin" );

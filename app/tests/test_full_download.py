@@ -25,7 +25,7 @@ class FullDownloadTests(unittest.TestCase):
         self.store = db.open_store(root / "app.db", "0" * 64, False)
         self.directory = root / "job"
         self.directory.mkdir()
-        self.cfg = SimpleNamespace(youtube_max_height=1080, youtube_scan_height=360, tmp_dir=root / "tmp")
+        self.cfg = SimpleNamespace(youtube_max_height=1080, youtube_scan_height=360)
         self.job = jobs.create_job(self.store, 1, jobs.SOURCE_YOUTUBE, "t", source_url="https://youtu.be/x")
         self.reports: list[tuple[str, float]] = []
 

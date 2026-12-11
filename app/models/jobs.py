@@ -32,7 +32,7 @@ from datetime import datetime
 from typing import Any, Callable
 
 from app.core.db import BUCKET_JOBS, Record, Store, Transaction
-from app.models import RestoreGoneError, deleted_long_ago, from_iso, mark_deleted, to_iso, unmark_deleted, utc_now
+from app.models import RestoreGoneError, deleted_long_ago, from_iso, mark_deleted, to_iso, unmark_deleted, users, utc_now
 
 STATUS_QUEUED = "queued"
 STATUS_FETCHING = "fetching"
@@ -353,7 +353,7 @@ def restore_job(store: Store, job_id: int, actor_id: int, actor_is_admin: bool) 
         record = tx.get(BUCKET_JOBS, job_id)
         if record is None:
             raise RestoreGoneError()
-        unmark_deleted(record, actor_id, actor_is_admin)
+        unmark_deleted(record, actor_id, actor_is_admin, users.owner_id_tx(tx))
         tx.put(BUCKET_JOBS, job_id, record)
     return Job.from_record(record)
 

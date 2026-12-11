@@ -3,7 +3,7 @@
     python -m app                    run the web server
     python -m app manage <cmd>       account administration
     python -m app config <cmd>       create, check, or read config.yaml
-    python -m app worker <job_id>    process one job (started by the server)
+    python -m app worker <iid> <job_id>  process one job (started by the server)
     python -m app health             exit 0 if the local server answers
     python -m app version            build information
 
@@ -25,7 +25,7 @@ Usage:
   python -m app                 run the web server
   python -m app manage <cmd>    account administration
   python -m app config <cmd>    create, check, or read config.yaml
-  python -m app worker <job>    process one job (the server starts these)
+  python -m app worker <iid> <job>  process one job (the server starts these)
   python -m app health          exit 0 if the local server answers
   python -m app version         build information
 """

@@ -42,7 +42,9 @@ PREVIEW_GRABS = 2
 LOCAL = "local"
 STREAM = "stream"
 
-_streams: dict[int, tuple[float, youtube.Stream]] = {}
+# Keyed by (instance, job id): job ids are counted per instance, so a job
+# id alone would hand one instance's stream to another's job.
+_streams: dict[tuple[str, int], tuple[float, youtube.Stream]] = {}
 _streams_lock = threading.Lock()
 _previews = threading.BoundedSemaphore(PREVIEW_GRABS)
 _moves = threading.Lock()
@@ -52,52 +54,51 @@ class RetimeError(Exception):
     """Why a slide can't be moved right now. The message is safe to show."""
 
 
-def availability(cfg: Config, job: jobs.Job) -> str | None:
+def availability(store: Store, job: jobs.Job) -> str | None:
     """Where frames for this job can come from: LOCAL, STREAM, or None when
     the video is gone (an upload that was not kept)."""
-    if _local_video(cfg, job) is not None:
+    if _local_video(store, job) is not None:
         return LOCAL
     if job.source_kind == jobs.SOURCE_YOUTUBE and job.source_url:
         return STREAM
     return None
 
 
-def _tmp(cfg: Config) -> Path:
-    cfg.tmp_dir.mkdir(parents=True, exist_ok=True)
-    return cfg.tmp_dir
+def _tmp(store: Store) -> Path:
+    return files.tmp_dir(store)
 
 
-def _local_video(cfg: Config, job: jobs.Job) -> Path | None:
-    return files.source_path(cfg, job.id, job.source_file)
+def _local_video(store: Store, job: jobs.Job) -> Path | None:
+    return files.source_path(store, job.id, job.source_file)
 
 
-def _full_video(cfg: Config, job: jobs.Job) -> Path | None:
+def _full_video(store: Store, job: jobs.Job) -> Path | None:
     """A full-resolution video on disk: a kept full download, or a kept
     source that is not the scan copy."""
-    found = worker.existing_full(files.job_dir(cfg, job.id))
+    found = worker.existing_full(files.job_dir(store, job.id))
     if found is not None:
         return found
-    local = _local_video(cfg, job)
+    local = _local_video(store, job)
     return local if local is not None and not worker.is_scan_copy(local.name) else None
 
 
 def _stream(cfg: Config, store: Store, job: jobs.Job) -> youtube.Stream:
     now = time.monotonic()
     with _streams_lock:
-        cached = _streams.get(job.id)
+        cached = _streams.get((store.scope, job.id))
         if cached is not None and now - cached[0] < STREAM_TTL_SECONDS:
             return cached[1]
     if job.source_kind != jobs.SOURCE_YOUTUBE or not job.source_url:
         raise RetimeError("this video is no longer on the server -- run it again with the video to move slides")
     sign_in = worker.sign_in_for(store, job.user_id)
     try:
-        stream = youtube.resolve_stream(job.source_url, cfg.youtube_max_height, sign_in, cfg.tmp_dir)
+        stream = youtube.resolve_stream(job.source_url, cfg.youtube_max_height, sign_in, files.tmp_dir(store))
     except youtube.YouTubeError as failure:
         worker.after_youtube(store, job.user_id, sign_in, failure)
         raise RetimeError(f"YouTube refused the video: {failure}") from None
     worker.after_youtube(store, job.user_id, sign_in)
     with _streams_lock:
-        _streams[job.id] = (time.monotonic(), stream)
+        _streams[(store.scope, job.id)] = (time.monotonic(), stream)
     return stream
 
 
@@ -106,7 +107,7 @@ def fps_of(cfg: Config, store: Store, job: jobs.Job) -> float:
     if job.fps:
         return job.fps
     found = 0.0
-    video = _full_video(cfg, job) or _local_video(cfg, job)
+    video = _full_video(store, job) or _local_video(store, job)
     if video is not None:
         try:
             found = probe.get_video_info(str(video)).fps
@@ -114,7 +115,7 @@ def fps_of(cfg: Config, store: Store, job: jobs.Job) -> float:
             found = 0.0
     if not found:
         with _streams_lock:
-            cached = _streams.get(job.id)
+            cached = _streams.get((store.scope, job.id))
         if cached is not None and cached[1].fps:
             found = float(cached[1].fps)
     if not found:
@@ -139,8 +140,8 @@ def _grab(cfg: Config, store: Store, job: jobs.Job, frame: int, fps: float, out:
     """Write frame k to `out`. full: from the best video there is (for the
     slide); otherwise from the quickest (for a preview)."""
     seek = _seek(frame, fps)
-    local = _local_video(cfg, job)
-    best = _full_video(cfg, job) if full else local
+    local = _local_video(store, job)
+    best = _full_video(store, job) if full else local
     if best is not None and extract.grab_frame(["-i", str(best)], seek, out):
         return
     if job.source_kind == jobs.SOURCE_YOUTUBE and job.source_url:
@@ -148,10 +149,10 @@ def _grab(cfg: Config, store: Store, job: jobs.Job, frame: int, fps: float, out:
         if extract.grab_frame(stream.ffmpeg_input(), seek, out):
             return
         with _streams_lock:  # a stale signature: resolve afresh next time
-            _streams.pop(job.id, None)
+            _streams.pop((store.scope, job.id), None)
     if local is not None and local != best and extract.grab_frame(["-i", str(local)], seek, out):
         return
-    if availability(cfg, job) is None:
+    if availability(store, job) is None:
         raise RetimeError("this video is no longer on the server -- run it again with the video to move slides")
     raise RetimeError("could not read that frame of the video")
 
@@ -164,7 +165,7 @@ def preview(cfg: Config, store: Store, job: jobs.Job, sec: float) -> bytes:
     frame, _ = snap(sec, fps)
     if job.duration_sec and frame / fps > job.duration_sec:
         frame, _ = snap(job.duration_sec, fps)
-    with _previews, tempfile.TemporaryDirectory(dir=_tmp(cfg)) as work:
+    with _previews, tempfile.TemporaryDirectory(dir=_tmp(store)) as work:
         out = Path(work) / "frame.jpg"
         _grab(cfg, store, job, frame, fps, out, full=False)
         with Image.open(out) as image:
@@ -191,7 +192,7 @@ def move(cfg: Config, store: Store, job_id: int, n: int, sec: float | None) -> j
         slide = next((slide for slide in job.slides if slide["n"] == n), None)
         if slide is None:
             raise KeyError(n)
-        directory = files.job_dir(cfg, job.id)
+        directory = files.job_dir(store, job.id)
         name = slide["file"]
         frame_path = runner.frames_dir(directory) / name
         backup = directory / runner.SLIDES_DETECTED_DIR / name
@@ -217,8 +218,8 @@ def move(cfg: Config, store: Store, job_id: int, n: int, sec: float | None) -> j
             _capture(cfg, store, job, target, frame_path, size)
 
         if job.crop:
-            crop.crop_image(frame_path, files.slides_dir(cfg, job.id) / name, tuple(job.crop["box"]))
-        extract.make_thumbnail(frame_path, files.thumbs_dir(cfg, job.id) / name)
+            crop.crop_image(frame_path, files.slides_dir(store, job.id) / name, tuple(job.crop["box"]))
+        extract.make_thumbnail(frame_path, files.thumbs_dir(store, job.id) / name)
         updated = jobs.set_slide_time(store, job.id, n, target)
         if updated is None:
             raise RetimeError("the job changed while the slide was being moved -- try again")
@@ -232,7 +233,7 @@ def _capture(cfg: Config, store: Store, job: jobs.Job, sec: float, target: Path,
     assume one size, and a fallback frame may be smaller)."""
     fps = fps_of(cfg, store, job)
     frame, _ = snap(sec, fps)
-    with tempfile.TemporaryDirectory(dir=_tmp(cfg)) as work:
+    with tempfile.TemporaryDirectory(dir=_tmp(store)) as work:
         out = Path(work) / "frame.jpg"
         _grab(cfg, store, job, frame, fps, out, full=True)
         extract.match_size(out, size)

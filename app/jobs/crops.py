@@ -24,11 +24,11 @@ class CropError(Exception):
     """Why a crop can't be applied right now. The message is safe to show."""
 
 
-def detect(cfg: Config, job: jobs.Job) -> crop.CropResult:
+def detect(store: Store, job: jobs.Job) -> crop.CropResult:
     """Where the slide area of a finished job is, from its uncropped captures
     and the motion map its scan saved (jobs made before motion maps have
     none, so a webcam there is not known)."""
-    directory = files.job_dir(cfg, job.id)
+    directory = files.job_dir(store, job.id)
     frames = runner.frames_dir(directory)
     return crop.find_slide_box([frames / slide["file"] for slide in job.slides], runner.load_motion(directory))
 
@@ -42,7 +42,7 @@ def apply(cfg: Config, store: Store, job_id: int, box: crop.Box | None) -> jobs.
             raise CropError("only a finished job with slides can be cropped")
         if any(state.get("status") == jobs.EXPORT_WORKING for state in job.exports.values()):
             raise CropError("a deck is being made from these slides -- crop when it is done")
-        directory = files.job_dir(cfg, job.id)
+        directory = files.job_dir(store, job.id)
         names = [slide["file"] for slide in job.slides]
         with Image.open(runner.frames_dir(directory) / names[0]) as first:
             full_size = first.size

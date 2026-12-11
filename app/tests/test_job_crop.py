@@ -23,10 +23,10 @@ class JobCropTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         root = Path(self.tmp.name)
         self.store = db.open_store(root / "app.db", "0" * 64, False)
-        self.cfg = SimpleNamespace(jobs_dir=root / "jobs")
+        self.cfg = SimpleNamespace()
         job = jobs.create_job(self.store, 1, jobs.SOURCE_UPLOAD, "Lecture")
         jobs.claim_queued(self.store, 1)
-        slides_dir = files.job_dir(self.cfg, job.id) / runner.SLIDES_DIR
+        slides_dir = files.job_dir(self.store, job.id) / runner.SLIDES_DIR
         slides_dir.mkdir(parents=True)
         records = []
         for n in (1, 2, 3):

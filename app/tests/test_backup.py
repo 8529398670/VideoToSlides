@@ -1,6 +1,7 @@
-"""Backups: one comes back whole, leaves the key out unless asked, is refused
-rather than half-restored when the key or the file is wrong, and a restore
-keeps what it replaced."""
+"""Backups: one comes back whole -- control.db and every instance -- leaves the
+key out unless asked, is refused rather than half-restored when the key or the
+file is wrong, and a restore keeps what it replaced. A backup from before
+instances (format 1) still comes back, where such a server kept its files."""
 from __future__ import annotations
 
 import io
@@ -15,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
-from app.core import backup, config, db, encryption, server_lock
+from app.core import backup, config, db, encryption, instances, server_lock
 from app.models import users
 from app.tests.support import new_holder
 
@@ -28,14 +29,21 @@ class BackupTestCase(unittest.TestCase):
         holder, _ = new_holder(self, app_dir=str(self.root / "data"))
         self.cfg = replace(holder.boot(), backups=replace(holder.boot().backups, enabled=True, keep=2))
         self.cfg.app_dir.mkdir(parents=True, exist_ok=True)
-        (self.cfg.storage_dir / "photos").mkdir(parents=True)
-        (self.cfg.storage_dir / "photos" / "a.txt").write_text("original")
-        self.store = db.open_store(self.cfg.database_path, self.cfg.secret_key, True)
+        self.manager = instances.Manager.open(self.cfg)
+        self.addCleanup(self.manager.close)
+        self.iid = self.manager.create("North").iid
+        self.other = self.manager.create("South").iid
+        self.storage = instances.storage_dir(self.cfg.app_dir, self.iid)
+        (self.storage / "photos").mkdir(parents=True)
+        (self.storage / "photos" / "a.txt").write_text("original")
+        self.store = self.open_instance(self.cfg, self.iid)
 
-    def names(self, cfg: config.Config | None = None) -> list[str]:
+    def open_instance(self, cfg: config.Config, iid: str) -> db.Store:
+        return db.open_store(instances.database_path(cfg.app_dir, iid), instances.root(cfg.secret_key, iid), cfg.encrypt_at_rest)
+
+    def names(self, cfg: config.Config | None = None, iid: str | None = None) -> list[str]:
         cfg = cfg or self.cfg
-        store = db.open_store(cfg.database_path, cfg.secret_key, cfg.encrypt_at_rest)
-        return [user.display_name for user in users.list_users(store)]
+        return [user.display_name for user in users.list_users(self.open_instance(cfg, iid or self.iid)) if user.kind != users.KIND_OWNER]
 
     def members(self, path: Path) -> set[str]:
         with tarfile.open(path, "r:gz") as archive:
@@ -51,18 +59,34 @@ class BackupTestCase(unittest.TestCase):
 
 class CreateTest(BackupTestCase):
     def test_leaves_the_key_out_unless_asked(self) -> None:
-        plain = backup.create(self.store, self.cfg)
+        plain = backup.create(self.manager, self.cfg)
         names = self.members(plain.path)
-        self.assertLessEqual({"manifest.json", "app.db", "config.yaml", "storage/photos/a.txt"}, names)
+        self.assertLessEqual({
+            "manifest.json", "control.db", "config.yaml",
+            f"instances/{self.iid}/app.db", f"instances/{self.other}/app.db",
+            f"instances/{self.iid}/storage/photos/a.txt",
+        }, names)
         self.assertNotIn("secret.key", names)
+        self.assertNotIn("app.db", names)
         self.assertFalse(plain.manifest.contains_key)
+        self.assertEqual(plain.manifest.format, 2)
+        self.assertEqual(sorted(plain.manifest.instances), sorted([self.iid, self.other]))
         self.assertEqual(plain.manifest.key_fingerprint, encryption.key_fingerprint(self.cfg.secret_key))
         self.assertNotIn(plain.manifest.key_fingerprint, self.cfg.secret_key)
         self.assertEqual(plain.path.stat().st_mode & 0o777, 0o600)
 
-        keyed = backup.create(self.store, self.cfg, out=str(self.root / "with-key.tar.gz"), include_key=True)
+        keyed = backup.create(self.manager, self.cfg, out=str(self.root / "with-key.tar.gz"), include_key=True)
         self.assertIn("secret.key", self.members(keyed.path))
         self.assertTrue(keyed.manifest.contains_key)
+
+    def test_the_manifest_lists_every_instance_that_still_has_files(self) -> None:
+        self.manager.archive(self.other)
+        made = backup.create(self.manager, self.cfg)
+        self.assertEqual(sorted(made.manifest.instances), sorted([self.iid, self.other]), "an archived instance keeps its files, so its backup")
+        with tarfile.open(made.path, "r:gz") as archive:
+            raw = json.load(archive.extractfile("manifest.json"))  # type: ignore[arg-type]
+        self.assertEqual(raw["instances"], made.manifest.instances)
+        self.assertEqual(raw["format"], backup.FORMAT_VERSION)
 
     def test_sees_writes_still_in_the_wal(self) -> None:
         """Copying app.db by hand would miss these. The connection stays open
@@ -71,8 +95,9 @@ class CreateTest(BackupTestCase):
         self.addCleanup(keeper.close)
         keeper.execute("SELECT count(*) FROM users").fetchone()  # connect() alone opens nothing
         users.create_user(self.store, "In the wal", users.ROLE_USER)
-        self.assertGreater(self.cfg.database_path.with_name("app.db-wal").stat().st_size, 0)
-        made = backup.create(self.store, self.cfg)
+        wal = instances.database_path(self.cfg.app_dir, self.iid).with_name("app.db-wal")
+        self.assertGreater(wal.stat().st_size, 0)
+        made = backup.create(self.manager, self.cfg)
         keeper.close()
         self.store = None  # type: ignore[assignment]
         backup.restore(self.cfg, str(made.path))
@@ -82,20 +107,38 @@ class CreateTest(BackupTestCase):
 class RestoreTest(BackupTestCase):
     def test_brings_the_data_back_and_keeps_what_it_replaced(self) -> None:
         users.create_user(self.store, "Before", users.ROLE_USER)
-        made = backup.create(self.store, self.cfg)
+        made = backup.create(self.manager, self.cfg)
         users.create_user(self.store, "After", users.ROLE_USER)
-        (self.cfg.storage_dir / "photos" / "a.txt").write_text("changed")
+        users.create_user(self.open_instance(self.cfg, self.other), "Southerner", users.ROLE_USER)
+        (self.storage / "photos" / "a.txt").write_text("changed")
 
         result = backup.restore(self.cfg, str(made.path))
         self.assertFalse(result.rekeyed)
         self.assertEqual(self.names(), ["Before"])
-        self.assertEqual((self.cfg.storage_dir / "photos" / "a.txt").read_text(), "original")
-        self.assertEqual((result.saved_storage / "photos" / "a.txt").read_text(), "changed")
+        self.assertEqual(self.names(iid=self.other), [], "the other instance was not put back too")
+        self.assertEqual((self.storage / "photos" / "a.txt").read_text(), "original")
+        self.assertEqual((result.saved_instances / self.iid / "storage" / "photos" / "a.txt").read_text(), "changed")
         self.assertTrue(result.saved_database.is_file())
+        self.assertEqual(result.saved_database.name.split(".before-restore-")[0], "control.db")
         self.assertTrue(result.saved_config.is_file())
+        # What came back is a working registry: a fresh manager reads it.
+        again = instances.Manager.open(self.cfg)
+        self.addCleanup(again.close)
+        self.assertEqual(sorted(row.iid for row in again.active()), sorted([self.iid, self.other]))
+
+    def test_each_instances_log_stays_where_it_was(self) -> None:
+        """A backup holds no logs, so the restore carries each instance's log
+        from the folder it set aside into the instance put back."""
+        logs_dir = instances.instance_dir(self.cfg.app_dir, self.iid) / config.LOGS_DIR_NAME
+        logs_dir.mkdir(parents=True)
+        (logs_dir / "2026-11-01.jsonl").write_text("one line\n")
+        made = backup.create(self.manager, self.cfg)
+        result = backup.restore(self.cfg, str(made.path))
+        self.assertEqual((logs_dir / "2026-11-01.jsonl").read_text(), "one line\n")
+        self.assertFalse((result.saved_instances / self.iid / config.LOGS_DIR_NAME).exists())
 
     def test_refused_while_a_server_runs(self) -> None:
-        made = backup.create(self.store, self.cfg)
+        made = backup.create(self.manager, self.cfg)
         path = self.cfg.app_dir / config.SERVER_LOCK_NAME
         lock = server_lock.acquire(path)
         self.addCleanup(lock.release)
@@ -105,7 +148,7 @@ class RestoreTest(BackupTestCase):
 
     def test_refuses_the_wrong_key_before_touching_anything(self) -> None:
         users.create_user(self.store, "Kept", users.ROLE_USER)
-        made = backup.create(self.store, self.cfg)
+        made = backup.create(self.manager, self.cfg)
         other = replace(self.cfg, secret_key=encryption.generate_key_hex())
         with self.assertRaisesRegex(backup.BackupError, "different key"):
             backup.restore(other, str(made.path))
@@ -117,17 +160,40 @@ class RestoreTest(BackupTestCase):
         left = [name for name in os.listdir(self.cfg.app_dir) if "before-restore" in name or name.startswith(".restore-")]
         self.assertEqual(left, [])
 
+    def test_refuses_one_instances_export_and_names_the_right_command(self) -> None:
+        staging = self.root / "staging"
+        staging.mkdir()
+        (staging / "manifest.json").write_text(json.dumps({"format": 2, "instance": self.iid}))
+        with self.assertRaisesRegex(backup.BackupError, "restore-instance"):
+            backup._read_manifest(staging)
+
+    def test_a_manifest_that_names_something_else_is_refused(self) -> None:
+        made = backup.create(self.manager, self.cfg)
+        staging = self.root / "unpacked"
+        with tarfile.open(made.path, "r:gz") as archive:
+            archive.extractall(staging, filter="data")
+        raw = json.loads((staging / "manifest.json").read_text())
+        raw["instances"] = ["../escape-me!"]
+        (staging / "manifest.json").write_text(json.dumps(raw))
+        with self.assertRaisesRegex(backup.BackupError, "cannot be one"):
+            backup._read_manifest(staging)
+        raw["instances"] = ["AAAAAAAAAAAA"]
+        (staging / "manifest.json").write_text(json.dumps(raw))
+        with self.assertRaisesRegex(backup.BackupError, "does not hold its database"):
+            backup._read_manifest(staging)
+
     def without_bucket(self, made: Path, bucket: str) -> Path:
-        """A backup as code from before bucket existed made it: the same file
+        """A backup as code from before bucket existed made it: every database
         with that table gone, as the Python template's every backup would be
         once a new bucket is added."""
         unpacked = self.root / "unpacked"
         with tarfile.open(made, "r:gz") as archive:
             archive.extractall(unpacked, filter="data")
-        connection = sqlite3.connect(unpacked / backup.DATABASE_NAME)
-        connection.execute(f'DROP TABLE "{bucket}"')
-        connection.commit()
-        connection.close()
+        for path in (unpacked / backup.CONTROL_NAME, unpacked / "instances" / self.iid / backup.DATABASE_NAME, unpacked / "instances" / self.other / backup.DATABASE_NAME):
+            connection = sqlite3.connect(path)
+            connection.execute(f'DROP TABLE "{bucket}"')
+            connection.commit()
+            connection.close()
         older = self.root / "older.tar.gz"
         with tarfile.open(older, "w:gz") as archive:
             for name in sorted(os.listdir(unpacked)):
@@ -136,17 +202,16 @@ class RestoreTest(BackupTestCase):
 
     def test_brings_back_a_backup_from_before_a_bucket_existed(self) -> None:
         users.create_user(self.store, "Older", users.ROLE_USER)
-        older = self.without_bucket(backup.create(self.store, self.cfg).path, db.BUCKET_JOB_RUNS)
+        older = self.without_bucket(backup.create(self.manager, self.cfg).path, db.BUCKET_JOB_RUNS)
         users.create_user(self.store, "Newer", users.ROLE_USER)
         result = backup.restore(self.cfg, str(older))
         self.assertFalse(result.rekeyed)
         self.assertEqual(self.names(), ["Older"])
-        store = db.open_store(self.cfg.database_path, self.cfg.secret_key, True)
-        self.assertEqual(store.all(db.BUCKET_JOB_RUNS), [])
+        self.assertEqual(self.open_instance(self.cfg, self.iid).all(db.BUCKET_JOB_RUNS), [])
 
     def test_moves_such_a_backup_onto_the_current_key_too(self) -> None:
         users.create_user(self.store, "Older", users.ROLE_USER)
-        older = self.without_bucket(backup.create(self.store, self.cfg).path, db.BUCKET_JOB_RUNS)
+        older = self.without_bucket(backup.create(self.manager, self.cfg).path, db.BUCKET_JOB_RUNS)
         old_key = self.root / "secret.key.retired"
         old_key.write_text(self.cfg.secret_key + "\n")
         current = replace(self.cfg, secret_key=encryption.generate_key_hex())
@@ -156,19 +221,23 @@ class RestoreTest(BackupTestCase):
 
     def test_a_missing_bucket_does_not_excuse_the_ones_present(self) -> None:
         users.create_user(self.store, "Older", users.ROLE_USER)
-        self.without_bucket(backup.create(self.store, self.cfg).path, db.BUCKET_JOB_RUNS)
+        self.without_bucket(backup.create(self.manager, self.cfg).path, db.BUCKET_JOB_RUNS)
         with self.assertRaises(db.DecodeError):
-            db.check_file(self.root / "unpacked" / backup.DATABASE_NAME, encryption.generate_key_hex(), True)
+            db.check_file(self.root / "unpacked" / "instances" / self.iid / backup.DATABASE_NAME, encryption.generate_key_hex(), True)
 
     def test_uses_a_key_packed_in_the_backup(self) -> None:
         users.create_user(self.store, "Packed", users.ROLE_USER)
-        made = backup.create(self.store, self.cfg, include_key=True)
+        made = backup.create(self.manager, self.cfg, include_key=True)
         current = replace(self.cfg, secret_key=encryption.generate_key_hex())
         backup.restore(current, str(made.path))
         self.assertEqual(self.names(current), ["Packed"])
 
     def test_refuses_entries_a_backup_never_holds(self) -> None:
-        cases = {"parent": "../evil", "nested": "storage/../../evil", "absolute": "/tmp/evil", "stranger": "something-else"}
+        cases = {
+            "parent": "../evil", "nested": "storage/../../evil", "absolute": "/tmp/evil", "stranger": "something-else",
+            "instance-escape": "instances/../evil", "instance-name": "instances/not-an-id/app.db",
+            "instance-file": f"instances/{self.iid}/evil", "instance-deep": f"instances/{self.iid}/app.db/x",
+        }
         for label, name in cases.items():
             with self.subTest(label):
                 member = tarfile.TarInfo(name)
@@ -192,7 +261,6 @@ class RestoreTest(BackupTestCase):
         with self.assertRaisesRegex(backup.BackupError, "format"):
             backup._read_manifest(staging)
 
-
     def test_refuses_a_newer_schema(self) -> None:
         staging = self.root / "staging"
         staging.mkdir()
@@ -205,18 +273,53 @@ class RestoreTest(BackupTestCase):
             backup._read_manifest(staging)
 
 
+class LegacyBackupTest(BackupTestCase):
+    """A format 1 backup, as a server from before instances made one: app.db
+    and storage/ at the top. It goes back where such a server kept them, and
+    what a later server made steps aside so the next start migrates it."""
+
+    def legacy_backup(self) -> Path:
+        store = db.open_store(self.root / "old.db", self.cfg.secret_key, True)
+        users.create_user(store, "Old timer", users.ROLE_USER)
+        manifest = {
+            "format": 1, "app": "x", "created_at": "2026-01-01T00:00:00+00:00", "encrypt_at_rest": True,
+            "key_fingerprint": encryption.key_fingerprint(self.cfg.secret_key), "contains_key": False, "schema_version": store.schema_version(),
+        }
+        path = self.root / "legacy.tar.gz"
+        with tarfile.open(path, "w:gz") as archive:
+            raw = json.dumps(manifest).encode()
+            info = tarfile.TarInfo("manifest.json")
+            info.size = len(raw)
+            archive.addfile(info, io.BytesIO(raw))
+            archive.add(self.root / "old.db", arcname="app.db")
+            body = b"legacy"
+            info = tarfile.TarInfo("storage/x.txt")
+            info.size = len(body)
+            archive.addfile(info, io.BytesIO(body))
+        return path
+
+    def test_goes_back_where_a_server_from_before_instances_kept_it(self) -> None:
+        result = backup.restore(self.cfg, str(self.legacy_backup()))
+        self.assertEqual([user.display_name for user in users.list_users(db.open_store(self.cfg.database_path, self.cfg.secret_key, True)) if user.kind != users.KIND_OWNER], ["Old timer"])
+        self.assertEqual((self.cfg.storage_dir / "x.txt").read_bytes(), b"legacy")
+        self.assertFalse(instances.control_path(self.cfg.app_dir).exists(), "control.db was left for the next start to find beside an app.db")
+        self.assertFalse((self.cfg.app_dir / "instances").exists())
+        self.assertTrue(result.saved_database.is_file())
+        self.assertTrue((result.saved_instances / self.iid).is_dir())
+
+
 class ScheduleTest(BackupTestCase):
     def test_follows_the_settings(self) -> None:
         clock = [datetime(2026, 11, 5, 3, 0, 0, tzinfo=timezone.utc)]
         with mock.patch.object(backup, "now", lambda: clock[0]):
             off = replace(self.cfg, backups=replace(self.cfg.backups, enabled=False))
-            self.assertEqual(backup.run_scheduled(self.store, off), (None, 0))
-            manual = backup.create(self.store, self.cfg)
+            self.assertEqual(backup.run_scheduled(self.manager, off), (None, 0))
+            manual = backup.create(self.manager, self.cfg)
             for day in range(4):
-                made, _ = backup.run_scheduled(self.store, self.cfg)
+                made, _ = backup.run_scheduled(self.manager, self.cfg)
                 self.assertIsNotNone(made, f"day {day}")
                 clock[0] += timedelta(hours=1)
-                self.assertEqual(backup.run_scheduled(self.store, self.cfg), (None, 0), f"day {day}, an hour later")
+                self.assertEqual(backup.run_scheduled(self.manager, self.cfg), (None, 0), f"day {day}, an hour later")
                 clock[0] += timedelta(hours=23)
         names = backup._auto_backups(self.cfg.backups.dir)
         self.assertEqual(len(names), self.cfg.backups.keep)

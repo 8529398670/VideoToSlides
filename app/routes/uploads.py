@@ -25,7 +25,8 @@ from starlette.responses import JSONResponse, Response
 
 from app.apidocs import ADMIN, PUBLIC, SESSION_ONLY, route
 from app.routes.video_types import PAGE_ONLY, RAW, TAG, CombinedPath, JobPath, SlidePath, UploadPath
-from app.core.config import Config
+from app.core.db import Store
+from app.core.error_codes import CODE_INSTANCE_QUOTA
 from app.core.security import actor_from, check_csrf
 from app.jobs import files
 from app.models import jobs, uploads
@@ -40,16 +41,34 @@ from app.routes.helpers import (
     not_found,
     read_json,
     run,
+    Refused,
 )
+from app.routes.instance_limits import instance_rules
+from app.routes.owner_instances import folder_bytes
 
 CSRF_HEADER = "x-csrf-token"
 BATCH_MAX = 200
 
 
+def video_room(request: Request, size: int) -> None:
+    """Refuse a video that would take the request's instance past the
+    storage the owner allows it (Instances -> Limits, storage_bytes; 0 is no
+    limit). Everything the instance keeps is under its storage directory, so
+    that is what is measured. A YouTube video's size is not known before it
+    is downloaded, so it is refused only once the instance is full (size 0).
+    Reads the disk: call it from a worker thread."""
+    limits, _ = instance_rules(request)
+    if limits.storage_bytes == 0:
+        return
+    used = folder_bytes(get_store(request).storage_dir)
+    if used + size > limits.storage_bytes or used >= limits.storage_bytes:
+        raise Refused(413, "this instance has no room left for that video", code=CODE_INSTANCE_QUOTA)
+
+
 async def _owned_upload(request: Request) -> uploads.Upload | None:
     upload_id = request.path_params.get("upload_id", "")
     try:
-        files.upload_part_path(get_config(request), upload_id)
+        files.upload_part_path(get_store(request), upload_id)
     except ValueError:
         return None
     upload = await run(uploads.get_upload, get_store(request), upload_id)
@@ -58,12 +77,12 @@ async def _owned_upload(request: Request) -> uploads.Upload | None:
     return upload
 
 
-def _create_part_file(cfg: Config, upload_id: str) -> None:
-    path = files.upload_part_path(cfg, upload_id)
+def _create_part_file(store: Store, upload_id: str) -> None:
+    path = files.upload_part_path(store, upload_id)
     os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600))
 
 
-@route("POST /api/uploads", summary="Start a video upload", tag=TAG, raw_body=RAW, errors=(400, 404), mcp_http=PAGE_ONLY)
+@route("POST /api/uploads", summary="Start a video upload", tag=TAG, raw_body=RAW, errors=(400, 404, 413), mcp_http=PAGE_ONLY)
 async def start_upload(request: Request) -> dict[str, Any]:
     body = await read_json(request)
     if body is None:
@@ -82,15 +101,19 @@ async def start_upload(request: Request) -> dict[str, Any]:
         return error(413, "that video is larger than this server accepts")
     if batch is not None and (not isinstance(batch, str) or len(batch) > BATCH_MAX):
         return bad_request("batch must be a short name")
+    try:
+        await run(video_room, request, size)
+    except Refused as refusal:
+        return refusal.response(request)
 
     upload = await run(uploads.create_upload, get_store(request), actor_from(request).user.id,
                        os.path.basename(filename.strip()), size, (batch or "").strip() or None)
-    await run(_create_part_file, cfg, upload.id)
+    await run(_create_part_file, get_store(request), upload.id)
     return JSONResponse({"id": upload.id, "chunk_bytes": cfg.upload_chunk_bytes})
 
 
-def _write_chunk(cfg: Config, upload_id: str, offset: int, data: bytes) -> None:
-    with open(files.upload_part_path(cfg, upload_id), "r+b") as handle:
+def _write_chunk(store: Store, upload_id: str, offset: int, data: bytes) -> None:
+    with open(files.upload_part_path(store, upload_id), "r+b") as handle:
         handle.seek(offset)
         handle.write(data)
 
@@ -115,8 +138,7 @@ async def upload_chunk(request: Request, body: UploadPath) -> dict[str, Any]:
         return bad_request("empty chunk")
     if offset + len(data) > upload.size:
         return bad_request("chunk runs past the declared size")
-    cfg = get_config(request)
-    await run(_write_chunk, cfg, upload.id, offset, data)
+    await run(_write_chunk, get_store(request), upload.id, offset, data)
     received = await run(uploads.advance, get_store(request), upload.id, offset, len(data))
     if received is None:
         current = await run(uploads.get_upload, get_store(request), upload.id)
@@ -125,11 +147,11 @@ async def upload_chunk(request: Request, body: UploadPath) -> dict[str, Any]:
     return JSONResponse({"received": received})
 
 
-def _move_into_job(cfg: Config, upload: uploads.Upload, job_id: int, extension: str) -> str:
-    directory = files.job_dir(cfg, job_id)
+def _move_into_job(store: Store, upload: uploads.Upload, job_id: int, extension: str) -> str:
+    directory = files.job_dir(store, job_id)
     directory.mkdir(parents=True, exist_ok=True)
     name = files.SOURCE_STEM + extension
-    files.upload_part_path(cfg, upload.id).replace(directory / name)
+    files.upload_part_path(store, upload.id).replace(directory / name)
     return name
 
 
@@ -146,13 +168,13 @@ async def complete_upload(request: Request, body: UploadPath) -> dict[str, Any]:
     if not upload.complete:
         return JSONResponse({"error": "upload is incomplete", "received": upload.received}, status_code=409)
 
-    cfg, store = get_config(request), get_store(request)
+    store = get_store(request)
     extension = files.safe_extension(upload.filename, VIDEO_EXTENSIONS) or ".mp4"
     title = os.path.splitext(upload.filename)[0]
     # Video first, job second: once the job exists it is queued, and the
     # dispatcher may claim it at once.
     job_id = await run(jobs.reserve_id, store)
-    source_file = await run(_move_into_job, cfg, upload, job_id, extension)
+    source_file = await run(_move_into_job, store, upload, job_id, extension)
     await run(uploads.delete_upload, store, upload.id)
     job = await run(jobs.create_job, store, upload.user_id, jobs.SOURCE_UPLOAD, title,
                     batch=upload.batch, source_file=source_file, job_id=job_id)
@@ -170,7 +192,7 @@ async def abort_upload(request: Request, body: UploadPath) -> dict[str, Any]:
     upload = await _owned_upload(request)
     if upload is None:
         return not_found("no such upload")
-    cfg = get_config(request)
-    await run(uploads.delete_upload, get_store(request), upload.id)
-    await run(lambda: files.upload_part_path(cfg, upload.id).unlink(missing_ok=True))
+    store = get_store(request)
+    await run(uploads.delete_upload, store, upload.id)
+    await run(lambda: files.upload_part_path(store, upload.id).unlink(missing_ok=True))
     return JSONResponse({"ok": True})

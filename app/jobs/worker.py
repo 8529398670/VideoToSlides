@@ -1,12 +1,16 @@
-"""`python -m app worker <job_id>` -- turn one job's video into slides.
-`python -m app worker <job_id> fetch` -- only download its YouTube video,
-ahead of its turn (the dispatcher runs these while others are processed).
+"""`python -m app worker <iid> <job_id>` -- turn one job's video into slides.
+`python -m app worker <iid> <job_id> fetch` -- only download its YouTube
+video, ahead of its turn (the dispatcher runs these while others are
+processed).
 
 Started by the dispatcher, one process per job, never by hand (though running
 it by hand against a job in the "starting" state works, which is useful when
-debugging the pipeline). It opens the same database the server has open --
-SQLite's WAL mode allows that -- and reports progress through the job model,
-so the rules there (a cancel always wins) hold here too.
+debugging the pipeline). <iid> is the instance the job is in: the worker
+opens that instance's database, the same one the server has open -- SQLite's
+WAL mode allows that -- and only that instance's files, and reports progress
+through the job model, so the rules there (a cancel always wins) hold here
+too. It holds the instance the way the server does (instances.Manager), so a
+restore of that instance waits for it, and an archived one is refused.
 
 A separate process rather than a thread in the server: the scan keeps every
 core busy for minutes, a crash in a decoder takes down only this job, and
@@ -22,7 +26,7 @@ import traceback
 from pathlib import Path
 from typing import Callable
 
-from app.core import config, db, machine, settings
+from app.core import config, db, instances, machine, settings
 from app.models import settings as settings_model
 from app.jobs import files
 from app.models import jobs
@@ -98,7 +102,7 @@ def download_video(cfg: config.Config, store: db.Store, job: jobs.Job, directory
     else:
         height, name, smallest = cfg.youtube_max_height, files.SOURCE_STEM, False
     try:
-        found = youtube.download(job.source_url, directory, cfg.tmp_dir, height, on_progress,
+        found = youtube.download(job.source_url, directory, files.tmp_dir(store), height, on_progress,
                                  sign_in=sign_in, name=name, smallest_fallback=smallest)
     except youtube.YouTubeError as error:
         after_youtube(store, job.user_id, sign_in, error)
@@ -194,7 +198,7 @@ def full_resolution(cfg: config.Config, store: db.Store, job: jobs.Job, full: Fu
         log(job.id, f"full-resolution download failed, capturing from the stream instead: {full.error}")
         sign_in = sign_in_for(store, job.user_id)
         try:
-            stream = youtube.resolve_stream(job.source_url, cfg.youtube_max_height, sign_in, cfg.tmp_dir)
+            stream = youtube.resolve_stream(job.source_url, cfg.youtube_max_height, sign_in, files.tmp_dir(store))
         except youtube.YouTubeError as error:
             after_youtube(store, job.user_id, sign_in, error)
             raise
@@ -221,7 +225,7 @@ def fetch(cfg: config.Config, store: db.Store, job: jobs.Job) -> None:
     then thrown away (and the process is usually killed before this)."""
     if not job.source_url:
         raise WorkerError("the job has no YouTube link")
-    directory = files.job_dir(cfg, job.id)
+    directory = files.job_dir(store, job.id)
     directory.mkdir(parents=True, exist_ok=True)
     source, title = download_video(cfg, store, job, directory, throttled_fetch_reporter(store, job.id))
     if jobs.finish_fetch(store, job.id, source.name, title):
@@ -252,11 +256,11 @@ def log(job_id: int, message: str) -> None:
 
 
 def process(cfg: config.Config, store: db.Store, job: jobs.Job) -> None:
-    directory = files.job_dir(cfg, job.id)
+    directory = files.job_dir(store, job.id)
     directory.mkdir(parents=True, exist_ok=True)
     report = throttled_reporter(store, job.id)
 
-    source = files.source_path(cfg, job.id, job.source_file)
+    source = files.source_path(store, job.id, job.source_file)
     # Started first, so it shares the time the scan copy takes to download.
     full = FullDownload(cfg, store, job, directory) if wants_full(cfg, job, source) else None
     if source is None:
@@ -305,24 +309,49 @@ def process(cfg: config.Config, store: db.Store, job: jobs.Job) -> None:
     # A scan copy is small and is what lets Review re-detect without
     # downloading again, so it stays; a full video only with keep_source.
     if not cfg.jobs_keep_source and not is_scan_copy(source.name):
-        files.delete_source(cfg, job.id, source.name)
+        files.delete_source(store, job.id, source.name)
         jobs.set_source(store, job.id, None)
     if not cfg.jobs_keep_source and full is not None and full.path is not None:
         full.path.unlink(missing_ok=True)
 
 
-def run(arguments: list[str]) -> None:
-    if not 1 <= len(arguments) <= 2 or not arguments[0].isdigit() or arguments[1:] not in ([], ["fetch"]):
-        raise SystemExit("usage: python -m app worker <job_id> [fetch]")
-    job_id = int(arguments[0])
-    fetching = arguments[1:] == ["fetch"]
-    cfg = config.load()
-    store = db.open_store(cfg.database_path, cfg.secret_key, cfg.encrypt_at_rest)
-    # What an admin changed in Settings, as of this job's start.
-    overrides = settings_model.get_overrides(store)
-    settings.apply_tunables(overrides)
-    cfg = settings.apply_config(cfg, overrides)
+USAGE = "usage: python -m app worker <instance id> <job_id> [fetch]"
 
+
+def run(arguments: list[str]) -> None:
+    if (not 2 <= len(arguments) <= 3 or not instances.valid_iid(arguments[0]) or not arguments[1].isdigit()
+            or arguments[2:] not in ([], ["fetch"])):
+        raise SystemExit(USAGE)
+    iid, job_id = arguments[0], int(arguments[1])
+    fetching = arguments[2:] == ["fetch"]
+    cfg = config.load()
+    # The server moves a database from before instances on its first start;
+    # a worker never does.
+    if not instances.control_path(cfg.app_dir).is_file():
+        raise SystemExit(f"no {instances.CONTROL_FILE_NAME} in {cfg.app_dir}: start the server first")
+    manager = instances.Manager.open(cfg)
+    try:
+        # What the owner changed in Video settings (the whole server's, in
+        # control.db), as of this job's start.
+        overrides = settings_model.get_overrides(manager.control)
+        settings.apply_tunables(overrides)
+        cfg = settings.apply_config(cfg, overrides)
+        try:
+            store, release = manager.acquire(iid)
+        except instances.InstanceError:
+            # Archived, deleted or being restored since the job was claimed:
+            # the next start of the server requeues it.
+            return
+        try:
+            run_job(cfg, store, job_id, fetching)
+        finally:
+            release()
+    finally:
+        manager.close()
+
+
+def run_job(cfg: config.Config, store: db.Store, job_id: int, fetching: bool) -> None:
+    """One job, in the instance database it belongs to."""
     job = jobs.get_job(store, job_id)
     if fetching:
         if job is None or job.status != jobs.STATUS_FETCHING:

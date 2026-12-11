@@ -39,8 +39,8 @@ COMPACT_QUALITY = 80
 GOOGLE_DECK_FILE = "deck-google.pptx"
 
 
-def _job_slides(cfg: Config, job: jobs.Job, label: str | None = None) -> list[DeckSlide]:
-    directory = files.slides_dir(cfg, job.id)
+def _job_slides(store: Store, job: jobs.Job, label: str | None = None) -> list[DeckSlide]:
+    directory = files.slides_dir(store, job.id)
     size = (job.width, job.height) if job.width and job.height else None
     return [
         DeckSlide(image=directory / slide["file"], start_sec=slide["start_sec"],
@@ -105,26 +105,26 @@ def _write_deck(deck: list[DeckSlide], width: int, height: int, directory: Path,
     return target
 
 
-def _single_deck(cfg: Config, job: jobs.Job) -> list[DeckSlide]:
+def _single_deck(store: Store, job: jobs.Job) -> list[DeckSlide]:
     if not job.included_slides:
         raise ExportError("every slide is excluded -- include at least one")
     if not job.width or not job.height:
         raise ExportError("the job has no video size recorded")
-    deck = _job_slides(cfg, job)
+    deck = _job_slides(store, job)
     # The first slide's notes say where the video came from.
     intro = playlist_lines(job)
     deck[0].intro = "\n".join(intro + ([""] if intro else []) + video_lines(job, "Video"))
     return deck
 
 
-def build_deck(cfg: Config, job: jobs.Job, compact: bool = False) -> Path:
-    return _write_deck(_single_deck(cfg, job), job.width, job.height, files.job_dir(cfg, job.id), compact)
+def build_deck(store: Store, job: jobs.Job, compact: bool = False) -> Path:
+    return _write_deck(_single_deck(store, job), job.width, job.height, files.job_dir(store, job.id), compact)
 
 
-def build_job_pdf(cfg: Config, job: jobs.Job) -> Path:
-    deck = _single_deck(cfg, job)
+def build_job_pdf(store: Store, job: jobs.Job) -> Path:
+    deck = _single_deck(store, job)
     _check_images(deck)
-    target = files.job_dir(cfg, job.id) / files.PDF_FILE
+    target = files.job_dir(store, job.id) / files.PDF_FILE
     build_pdf(deck, job.width, job.height, target, job.title)
     return target
 
@@ -156,7 +156,7 @@ def _combined_deck(store: Store, cfg: Config, combo: combined.Combined) -> tuple
     deck: list[DeckSlide] = []
     bookmarks: list[Bookmark] = []
     for number, job in enumerate(videos, 1):
-        slides = _job_slides(cfg, job, label=job.title)
+        slides = _job_slides(store, job, label=job.title)
         intro = video_lines(job, f"Video {number} of {len(videos)}")
         if number == 1 and playlist:
             intro = playlist + [""] + intro
@@ -168,24 +168,24 @@ def _combined_deck(store: Store, cfg: Config, combo: combined.Combined) -> tuple
 
 def build_combined_deck(store: Store, cfg: Config, combo: combined.Combined, compact: bool = False) -> Path:
     deck, first, _ = _combined_deck(store, cfg, combo)
-    return _write_deck(deck, first.width, first.height, files.combined_dir(cfg, combo.id), compact)
+    return _write_deck(deck, first.width, first.height, files.combined_dir(store, combo.id), compact)
 
 
 def build_combined_pdf(store: Store, cfg: Config, combo: combined.Combined) -> Path:
     deck, first, bookmarks = _combined_deck(store, cfg, combo)
     _check_images(deck)
-    directory = files.combined_dir(cfg, combo.id)
+    directory = files.combined_dir(store, combo.id)
     directory.mkdir(parents=True, exist_ok=True)
     target = directory / files.PDF_FILE
     build_pdf(deck, first.width, first.height, target, combo.title, bookmarks)
     return target
 
 
-def build_images_zip(cfg: Config, job: jobs.Job) -> Path:
+def build_images_zip(store: Store, job: jobs.Job) -> Path:
     slides = job.included_slides
     if not slides:
         raise ExportError("every slide is excluded -- include at least one")
-    return files.build_zip(cfg, job.id, [slide["file"] for slide in slides], job.title)
+    return files.build_zip(store, job.id, [slide["file"] for slide in slides], job.title)
 
 
 def _attempt(build: Callable[[], Path]) -> tuple[Path | None, str | None]:
@@ -237,8 +237,8 @@ def run_export(store: Store, cfg: Config, job_id: int, kinds: list[str], gslides
         return
     _run(
         kinds,
-        lambda: build_deck(cfg, job),
-        lambda: build_job_pdf(cfg, job),
+        lambda: build_deck(store, job),
+        lambda: build_job_pdf(store, job),
         lambda kind, **outcome: jobs.finish_export(store, job_id, kind, **outcome),
         lambda deck: upload_to_google(store, cfg, job, deck, replace=not gslides_new),
     )
@@ -283,7 +283,7 @@ def google_token(store: Store, cfg: Config, user_id: int) -> str:
 def upload_to_google(store: Store, cfg: Config, job: jobs.Job, deck: Path, replace: bool = True) -> tuple[str, str]:
     return send_to_google(
         store, cfg, job.user_id, job.title, job.gslides_file_id if replace else None, deck,
-        lambda: build_deck(cfg, job, compact=True), f"job {job.id}",
+        lambda: build_deck(store, job, compact=True), f"job {job.id}",
     )
 
 

@@ -15,6 +15,12 @@ identified by the single-use `state` that connect issued to them (see
 app/models/oauth_states.py). An attacker cannot use their own state to
 attach anything to someone else's account: a state only ever names the
 account that started the flow.
+
+With no session, nothing binds the callback to a database, so the state
+says which instance it belongs to (`<iid>.<token>`) and the callback binds
+that instance first (security.bind_scope), like a sign-in route with its
+login link. The token is looked up only in that instance's database, where
+it was stored, so naming another instance finds nothing.
 """
 from __future__ import annotations
 
@@ -25,7 +31,7 @@ from starlette.responses import JSONResponse, RedirectResponse, Response
 
 from app.apidocs import ADMIN, PUBLIC, SESSION_ONLY, route
 from app.routes.video_types import PAGE_ONLY, RAW, TAG, CombinedPath, JobPath, SlidePath, UploadPath
-from app.core import encryption
+from app.core import encryption, instances, security
 from app.core.logs import KIND_AUTH, LEVEL_INFO
 from app.core.security import actor_from, check_csrf
 from app.google import oauth
@@ -77,7 +83,13 @@ async def callback(request: Request) -> Response:
     code = request.query_params.get("code", "")
     if not state or len(state) > STATE_MAX:
         return _back("failed")
-    store = get_store(request)
+    scope = oauth_states.scope_of(state)
+    if scope is None:
+        return _back("failed")
+    try:
+        store = await run(security.bind_scope, request, scope)
+    except instances.InstanceError:
+        return _back("failed")
     # Consumed even when the user declined, so a state is never reusable.
     claimed = await run(oauth_states.consume_state, store, state)
     if claimed is None or not code or len(code) > CODE_MAX:

@@ -105,12 +105,14 @@ class ListRouteTests(RoutesTestCase):
     def test_pages(self) -> None:
         for index in range(5):
             users.create_user(self.store, f"Person {index}", users.ROLE_USER)
+        total = len(users.list_users(self.store))
+        self.assertEqual(total, 9, "the fixture's four accounts and five more")
 
         status, first = self.call("GET", "/api/admin/users?limit=3", cookie=self.owner_cookie)
         self.assertEqual(status, 200)
-        self.assertEqual((len(first["users"]), first["next"], first["total"]), (3, 3, 8))
+        self.assertEqual((len(first["users"]), first["next"], first["total"]), (3, 3, total))
         _, last = self.call("GET", "/api/admin/users?limit=3&offset=6", cookie=self.owner_cookie)
-        self.assertEqual((len(last["users"]), last["next"]), (2, None))
+        self.assertEqual((len(last["users"]), last["next"]), (total - 6, None))
         _, past = self.call("GET", "/api/admin/users?offset=50", cookie=self.owner_cookie)
         self.assertEqual(past["users"], [])
 
@@ -145,11 +147,11 @@ class MCPPagingTests(RoutesTestCase):
 
     def test_pages(self) -> None:
         page = self.tool("admin_list_users", {"limit": 1})["result"]["structuredContent"]
-        self.assertEqual((len(page["users"]), page["next"], page["total"]), (1, 1, 3))
+        self.assertEqual((len(page["users"]), page["next"], page["total"]), (1, 1, 4))
 
     def test_no_arguments_still_works(self) -> None:
         page = self.tool("list_team", {})["result"]["structuredContent"]
-        self.assertEqual((len(page["members"]), page["next"]), (3, None))
+        self.assertEqual((len(page["members"]), page["next"]), (4, None))
 
     def test_a_limit_over_the_maximum_is_refused(self) -> None:
         self.assertTrue(self.tool("admin_list_users", {"limit": 5000})["result"]["isError"])

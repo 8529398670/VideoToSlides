@@ -75,7 +75,7 @@ def own_job(request: Request, job_id: int) -> jobs.Job:
 def get_job(request: Request, body: JobPath) -> dict[str, Any]:
     job = own_job(request, body.job_id)
     # Where frames for moving a slide come from: "local", "stream", or None.
-    return {**job.to_public(with_slides=True), "retime": retime.availability(get_config(request), job)}
+    return {**job.to_public(with_slides=True), "retime": retime.availability(get_store(request), job)}
 
 async def _checked_body(request: Request) -> dict | None:
     """The JSON body, or None when it is malformed or its csrf token is wrong."""
@@ -100,7 +100,7 @@ def cancel_job(request: Request, body: JobPath) -> dict[str, Any]:
     if cancelled is None:
         raise Refused(409, "the job is not running")
     # Handlers run in a worker thread; the dispatcher lives on the event loop.
-    from_thread.run(get_dispatcher(request).cancel, job.id)
+    from_thread.run(get_dispatcher(request).cancel, get_store(request).scope, job.id)
     return cancelled.to_public()
 
 @route(
@@ -175,7 +175,7 @@ async def _remove(request: Request, job: jobs.Job) -> None:
     store = get_store(request)
     if job.active:
         await run(jobs.cancel_job, store, job.id)
-        await get_dispatcher(request).cancel(job.id)
+        await get_dispatcher(request).cancel(store.scope, job.id)
     await run(jobs.soft_delete_job, store, job.id, actor_from(request).user.id)
 
 
@@ -235,7 +235,7 @@ def _drop_empty_combined(store, cfg, user_id: int, batch: str) -> None:
     combo = combined.find(store, user_id, batch)
     if combo is not None:
         combined.delete(store, combo.id)
-        files.delete_combined_files(cfg, combo.id)
+        files.delete_combined_files(store, combo.id)
 
 
 @route("POST /api/jobs/{job_id}/slides/{n}/exclude", summary="Leave one slide out, or put it back", tag=TAG, raw_body=RAW, errors=(400, 404), mcp_http=PAGE_ONLY)

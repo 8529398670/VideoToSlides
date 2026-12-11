@@ -7,12 +7,13 @@ from __future__ import annotations
 
 import json
 import tempfile
+import time
 import unittest
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from app.core import encryption, logs
+from app.core import encryption, logs, sse
 from app.core.config import LogsConfig
 from app.tests.route_support import RoutesTestCase
 
@@ -143,6 +144,117 @@ class QueryTest(LogsTestCase):
         for text, record, want in cases:
             line = json.dumps(record, ensure_ascii=False).lower()
             self.assertEqual(logs.Query(text).match(record, line), want, f"{text!r} on {line}")
+
+
+class ScopesTest(LogsTestCase):
+    """One log per scope (spec INST-29): an entry goes to the log of its own
+    scope, sealed under that instance's root key, and nowhere else."""
+
+    A, B = "aaaaaaaaaaaa", "bbbbbbbbbbbb"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.secret = encryption.generate_key_hex()
+        self.home = Path(self.directory.name) / "instances"
+        self.keys = {self.A: encryption.subkey(self.secret, "instance:" + self.A), self.B: encryption.subkey(self.secret, "instance:" + self.B)}
+
+    def finder(self) -> logs.ScopeFinder:
+        def find(scope: str) -> tuple[Path, str] | None:
+            if scope not in self.keys:
+                return None
+            return self.home / scope / "logs", self.keys[scope]
+
+        return logs.ScopeFinder(find=find, list=lambda: list(self.keys))
+
+    def control(self) -> logs.Logger:
+        logger = logs.Logger(replace(self.settings, dir=Path(self.directory.name) / "control"), self.secret, True)
+        logger.settings.dir.mkdir(exist_ok=True)
+        logger.scoped(self.finder())
+        self.addCleanup(logger.close)
+        return logger
+
+    def reader(self, scope: str, key: str | None = None) -> logs.Logger:
+        directory = self.home / scope / "logs"
+        return logs.Logger(replace(self.settings, dir=directory), key or self.keys[scope], True)
+
+    @staticmethod
+    def messages(logger: logs.Logger) -> list[tuple[str, str]]:
+        records, _ = logger.read_day(logger.today(), logs.Query())
+        return sorted((record["msg"], record.get("scope", "")) for record in records)
+
+    def test_each_scope_reads_only_its_own(self) -> None:
+        control = self.control()
+        for scope, message in ((self.A, "mine"), (self.B, "theirs"), ("c", "control's"), ("", "no scope"), ("cccccccccccc", "nobody's")):
+            control.for_scope(scope or "c")  # no-op for control and unknown scopes
+            control.log(logs.entry(logs.KIND_ADMIN, msg=message, scope=scope))
+        # Straight through each writer, so the test can read at once.
+        control.start()
+        control.close()
+        self.assertEqual(self.messages(self.reader(self.A)), [("mine", "")])
+        self.assertEqual(self.messages(self.reader(self.B)), [("theirs", "")])
+        # An instance with no log stays in the control log, saying which.
+        self.assertEqual(
+            self.messages(logs.Logger(control.settings, self.secret, True)),
+            [("control's", ""), ("no scope", ""), ("nobody's", "cccccccccccc")],
+        )
+
+    def test_a_log_opens_only_under_its_own_root_key(self) -> None:
+        control = self.control()
+        control.start()
+        control.log(logs.entry(logs.KIND_ADMIN, msg="sealed", scope=self.A))
+        control.close()
+        directory = self.home / self.A / "logs"
+        self.assertNotIn(b"sealed", b"".join(path.read_bytes() for path in directory.iterdir()))
+        self.assertEqual(self.messages(self.reader(self.A)), [("sealed", "")])
+        self.assertEqual(self.messages(self.reader(self.A, self.keys[self.B])), [])
+        self.assertEqual(self.messages(self.reader(self.A, self.secret)), [])
+
+    def test_for_scope_finds_the_right_log(self) -> None:
+        control = self.control()
+        self.assertIs(control.for_scope("c"), control)
+        self.assertIs(control.for_scope(""), control)
+        instance = control.for_scope(self.A)
+        self.assertIsNotNone(instance)
+        self.assertEqual(instance.scope_name, self.A)
+        self.assertIsNone(control.for_scope("cccccccccccc"))
+        self.assertIs(control.for_scope(self.A), instance)
+
+    def test_a_nudge_says_which_log_it_was(self) -> None:
+        control = self.control()
+        told: list[str] = []
+        control.on_flushed = told.append
+        control.start()
+        control.log(logs.entry(logs.KIND_ADMIN, msg="x", scope=self.A))
+        deadline = time.monotonic() + 5
+        while self.A not in told and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertIn(self.A, told)
+        self.assertNotIn("c", told)
+
+    def test_each_scope_has_its_own_hub(self) -> None:
+        hubs = sse.Hubs(1)
+        mine, theirs = hubs.for_key(self.A), hubs.for_key(self.B)
+        self.assertIs(hubs.for_key(self.A), mine)
+        self.assertIsNotNone(mine.join())
+        # One instance's open page takes none of another's places.
+        self.assertIsNone(mine.join())
+        client = theirs.join()
+        self.assertIsNotNone(client)
+        hubs.publish(self.A, sse.CHANGED)
+        self.assertTrue(client.queue.empty())
+        hubs.close()
+        self.assertIsNone(hubs.for_key("later").join())
+
+    def test_prune_all_reaches_every_instance(self) -> None:
+        control = self.control()
+        control.start()
+        control.log(logs.entry(logs.KIND_ADMIN, msg="x", scope=self.A))
+        control.log(logs.entry(logs.KIND_ADMIN, msg="y", scope=self.B))
+        control.close()
+        again = self.control()
+        result = again.prune_all()
+        self.assertEqual(set(result), {"compressed", "deleted", "bytes_before", "bytes_after"})
+        self.assertGreater(result["bytes_before"], 0)
 
 
 class QueueTest(LogsTestCase):

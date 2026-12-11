@@ -15,6 +15,15 @@ command) is still picked up.
 
 Each worker gets its own session (process group), so killing one takes its
 ffmpeg and yt-dlp children with it.
+
+One dispatcher serves every instance (app/core/instances.py). Each tick it
+visits the active instances in turn, borrowing each one's database, and the
+limits above are the whole server's: the machine has one set of cores and
+one connection. It takes one job at a time from each instance in a rotating
+order, so a long queue in one instance cannot starve the others. A worker is
+told which instance its job is in (`worker <iid> <job_id>`), and opens only
+that instance's database and files; running workers are keyed by
+(instance, job id), since job ids are counted per instance.
 """
 from __future__ import annotations
 
@@ -23,9 +32,11 @@ import os
 import signal
 import subprocess
 import sys
+from typing import Callable, TypeVar
 
 from starlette.concurrency import run_in_threadpool
 
+from app.core import instances
 from app.core.config import Config
 from app.core.db import Store
 from app.models import combined, jobs
@@ -36,25 +47,53 @@ KILL_GRACE_SECONDS = 5.0
 # second one at the same time mostly halves the speed of both.
 FETCHES_AT_ONCE = 1
 
+T = TypeVar("T")
+
+# A running worker: the instance its job is in, and the job's id there.
+Key = tuple[str, int]
+
 
 class Dispatcher:
-    def __init__(self, store: Store, cfg: Config) -> None:
-        self.store = store
+    def __init__(self, manager: instances.Manager, cfg: Config) -> None:
+        self.manager = manager
         self.cfg = cfg
-        self.processes: dict[int, asyncio.subprocess.Process] = {}
-        self.fetchers: dict[int, asyncio.subprocess.Process] = {}
+        self.processes: dict[Key, asyncio.subprocess.Process] = {}
+        self.fetchers: dict[Key, asyncio.subprocess.Process] = {}
         self._wake = asyncio.Event()
         self._watchers: set[asyncio.Task] = set()
         self._stopping = False
+        # Where the next round of claims starts, so every instance gets its
+        # turn at the front.
+        self._turn = 0
 
     def poke(self) -> None:
         self._wake.set()
 
+    def _in(self, iid: str, work: Callable[[Store], T]) -> T:
+        """work with one instance's database, borrowed for the call. Runs in
+        a worker thread."""
+        with self.manager.borrow(iid) as store:
+            return work(store)
+
+    async def _each(self, work: Callable[[Store], T]) -> dict[str, T]:
+        """work in every active instance, each with its own database. One
+        that is archived or being restored meanwhile is skipped, and one that
+        fails is reported; neither stops the rest."""
+        results: dict[str, T] = {}
+        for instance in self.manager.active():
+            try:
+                results[instance.iid] = await run_in_threadpool(self._in, instance.iid, work)
+            except instances.InstanceError:
+                continue
+            except Exception as error:  # noqa: BLE001 -- one instance must not stop the others
+                print(f"[jobs] instance {instance.iid}: {error!r}", flush=True)
+        return results
+
     async def run(self) -> None:
-        requeued = await run_in_threadpool(jobs.requeue_interrupted, self.store)
+        requeued = sum((await self._each(jobs.requeue_interrupted)).values())
         if requeued:
             print(f"[jobs] requeued {requeued} job(s) interrupted by the last shutdown", flush=True)
-        await run_in_threadpool(combined.fail_interrupted, self.store)
+        await self._each(combined.fail_interrupted)
         while True:
             try:
                 await self._start_queued()
@@ -67,13 +106,42 @@ class Dispatcher:
                 pass
             self._wake.clear()
 
+    def _rotation(self) -> list[str]:
+        """The active instances, starting from a different one each round."""
+        iids = [instance.iid for instance in self.manager.active()]
+        if not iids:
+            return []
+        self._turn = (self._turn + 1) % len(iids)
+        return iids[self._turn:] + iids[:self._turn]
+
+    async def _claim(self, free: int, claim: Callable[[Store], list[jobs.Job]], fetching: bool) -> None:
+        """Up to free jobs, one per instance per pass, until every instance
+        is out of work or the slots are full."""
+        waiting = self._rotation()
+        while free > 0 and waiting:
+            for iid in list(waiting):
+                if free <= 0:
+                    break
+                try:
+                    claimed = await run_in_threadpool(self._in, iid, claim)
+                except instances.InstanceError:
+                    claimed = []
+                except Exception as error:  # noqa: BLE001 -- one instance must not stop the others
+                    print(f"[jobs] instance {iid}: claim failed: {error!r}", flush=True)
+                    claimed = []
+                if not claimed:
+                    waiting.remove(iid)
+                    continue
+                for job in claimed:
+                    await self._spawn(iid, job, fetching)
+                    free -= 1
+
     async def _start_queued(self) -> None:
         free = self.cfg.jobs_max_concurrent - len(self.processes)
         if free <= 0:
             return
         ahead = self.cfg.jobs_downloads_ahead > 0
-        for job in await run_in_threadpool(jobs.claim_queued, self.store, free, ahead):
-            await self._spawn(job, fetching=False)
+        await self._claim(free, lambda store: jobs.claim_queued(store, 1, ahead), fetching=False)
 
     async def _start_fetches(self) -> None:
         if self.cfg.jobs_downloads_ahead <= 0:
@@ -81,25 +149,26 @@ class Dispatcher:
         free = FETCHES_AT_ONCE - len(self.fetchers)
         if free <= 0:
             return
-        room = self.cfg.jobs_downloads_ahead - await run_in_threadpool(jobs.download_backlog, self.store)
+        backlog = sum((await self._each(jobs.download_backlog)).values())
+        room = self.cfg.jobs_downloads_ahead - backlog
         if room <= 0:
             return
-        for job in await run_in_threadpool(jobs.claim_for_download, self.store, min(free, room)):
-            await self._spawn(job, fetching=True)
+        await self._claim(min(free, room), lambda store: jobs.claim_for_download(store, 1), fetching=True)
 
-    async def _spawn(self, job: jobs.Job, fetching: bool) -> None:
-        arguments = [sys.executable, "-m", "app", "worker", str(job.id)] + (["fetch"] if fetching else [])
+    async def _spawn(self, iid: str, job: jobs.Job, fetching: bool) -> None:
+        arguments = [sys.executable, "-m", "app", "worker", iid, str(job.id)] + (["fetch"] if fetching else [])
         process = await asyncio.create_subprocess_exec(*arguments, stdin=subprocess.DEVNULL, start_new_session=True)
-        (self.fetchers if fetching else self.processes)[job.id] = process
+        key = (iid, job.id)
+        (self.fetchers if fetching else self.processes)[key] = process
         what = "downloading ahead" if fetching else "started"
-        print(f"[jobs] job {job.id} {what} (pid {process.pid}): {job.title}", flush=True)
-        watcher = asyncio.create_task(self._watch(job.id, process, fetching))
+        print(f"[jobs] job {iid}/{job.id} {what} (pid {process.pid}): {job.title}", flush=True)
+        watcher = asyncio.create_task(self._watch(key, process, fetching))
         self._watchers.add(watcher)
         watcher.add_done_callback(self._watchers.discard)
 
-    async def _watch(self, job_id: int, process: asyncio.subprocess.Process, fetching: bool) -> None:
+    async def _watch(self, key: Key, process: asyncio.subprocess.Process, fetching: bool) -> None:
         code = await process.wait()
-        (self.fetchers if fetching else self.processes).pop(job_id, None)
+        (self.fetchers if fetching else self.processes).pop(key, None)
         if self._stopping:
             # Killed by our own shutdown: leave the job running in the
             # record, so the next start requeues it instead of failing it.
@@ -109,8 +178,14 @@ class Dispatcher:
         # a job that is still active, so a finished or cancelled one is left
         # as it is; fail_fetch only one still fetching, since a finished
         # download has put its job back in the queue.
+        iid, job_id = key
         reason = "the worker stopped unexpectedly" + (f" (exit code {code})" if code else "")
-        await run_in_threadpool(jobs.fail_fetch if fetching else jobs.fail_job, self.store, job_id, reason)
+        fail = jobs.fail_fetch if fetching else jobs.fail_job
+        try:
+            await run_in_threadpool(self._in, iid, lambda store: fail(store, job_id, reason))
+        except instances.InstanceError:
+            # Archived or being restored: its next start requeues the job.
+            pass
         self.poke()
 
     def _signal(self, process: asyncio.subprocess.Process, sig: int) -> None:
@@ -119,9 +194,11 @@ class Dispatcher:
         except (ProcessLookupError, PermissionError):
             pass
 
-    async def cancel(self, job_id: int) -> None:
-        """Kill a running job's worker (the record is already cancelled)."""
-        process = self.processes.get(job_id) or self.fetchers.get(job_id)
+    async def cancel(self, iid: str, job_id: int) -> None:
+        """Kill a running job's worker (the record is already cancelled). iid
+        is the instance the job is in: the request's own (Store.scope)."""
+        key = (iid, job_id)
+        process = self.processes.get(key) or self.fetchers.get(key)
         if process is None or process.returncode is not None:
             self.poke()
             return

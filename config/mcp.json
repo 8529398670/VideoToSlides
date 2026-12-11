@@ -68,8 +68,12 @@
       "route": "GET /api/mcp.md"
     },
     {
+      "reason": "For ProjectPortal's control key, which calls the HTTP API; an MCP connection works inside one instance.",
+      "route": "GET /api/owner/instances"
+    },
+    {
       "reason": "Used by the page; an agent works through the tools for listing, queueing and converting videos.",
-      "route": "GET /api/settings"
+      "route": "GET /api/owner/video-settings"
     },
     {
       "reason": "Used by the page; an agent works through the tools for listing, queueing and converting videos.",
@@ -142,6 +146,18 @@
     {
       "reason": "The browser's own activity reports (track.js), not an action.",
       "route": "POST /api/logs/events"
+    },
+    {
+      "reason": "For ProjectPortal's control key, which calls the HTTP API; an MCP connection works inside one instance.",
+      "route": "POST /api/owner/instances"
+    },
+    {
+      "reason": "For ProjectPortal's control key, which calls the HTTP API; an MCP connection works inside one instance.",
+      "route": "POST /api/owner/instances/{iid}/admins"
+    },
+    {
+      "reason": "For ProjectPortal's control key, which calls the HTTP API; an MCP connection works inside one instance.",
+      "route": "POST /api/owner/instances/{iid}/rename"
     },
     {
       "reason": "ProjectPortal's own call: a way in as the owner is never an agent's tool.",
@@ -799,7 +815,7 @@
         "readOnlyHint": false,
         "title": "Rename someone (admin)"
       },
-      "description": "Change another account's display name (1-80 characters). Only the owner renames an admin. expect, when given, is the name you think it has now; if it changed meanwhile the rename is refused with the current name.",
+      "description": "Change another account's display name (1-80 characters). Only the owner, or an instance admin, renames an admin. expect, when given, is the name you think it has now; if it changed meanwhile the rename is refused with the current name.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -1520,12 +1536,13 @@
         "readOnlyHint": false,
         "title": "Change an account's role (admin)"
       },
-      "description": "Make an account an admin, an ordinary user, or a viewer, who may read but change nothing. Only the owner takes an admin's rights away; the owner is always an admin, and nobody changes their own role. Becoming an admin ends the account's sessions and live login link.",
+      "description": "Make an account an admin, an ordinary user, or a viewer, who may read but change nothing. Only the owner takes an admin's rights away; the owner is always an admin, and nobody changes their own role. Becoming an admin ends the account's sessions and live login link. Inside an instance, only the owner makes or unmakes an instance_admin, and an instance_admin may take an admin's rights away.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
           "role": {
             "enum": [
+              "instance_admin",
               "admin",
               "user",
               "viewer"
@@ -1567,6 +1584,7 @@
               "properties": {
                 "role": {
                   "enum": [
+                    "instance_admin",
                     "admin",
                     "user",
                     "viewer"
@@ -1594,6 +1612,7 @@
             "properties": {
               "role": {
                 "enum": [
+                  "instance_admin",
                   "admin",
                   "user",
                   "viewer"

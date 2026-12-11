@@ -88,7 +88,7 @@ class NudgeTest(unittest.TestCase):
         self.logger = logs.Logger(LogsConfig(dir=Path(directory.name)), "ab" * 32, False)
         self.addCleanup(self.logger.close)
         self.nudges: list[float] = []
-        self.logger.on_flushed = lambda: self.nudges.append(time.perf_counter())
+        self.logger.on_flushed = lambda _scope: self.nudges.append(time.perf_counter())
 
     def record(self) -> dict:
         return logs.entry(logs.KIND_SYSTEM, msg="x")
@@ -110,7 +110,7 @@ class NudgeTest(unittest.TestCase):
             self.assertEqual(len(self.nudges), 2, "owed from the entry above")
 
     def test_a_failing_callback_does_not_stop_the_writer(self) -> None:
-        def broken() -> None:
+        def broken(_scope: str) -> None:
             raise RuntimeError("listener gone")
 
         self.logger.on_flushed = broken
@@ -129,37 +129,48 @@ class NudgeTest(unittest.TestCase):
         self.assertGreaterEqual(self.nudges[1] - self.nudges[0], logs.NUDGE_INTERVAL - 0.01)
 
 
-class StillOwnerTest(RoutesTestCase):
-    def credential(self, user_id: int) -> str:
-        login = login_tokens.issue_login_token(self.store, user_id, 3600)
-        return login_tokens.redeem_login_token(self.store, login, SignInRules(3600)).session_credential
+class StillReadsLogsTest(RoutesTestCase):
+    """The stream's recheck: the owner, or an instance admin inside their
+    instance (spec INST-29)."""
+
+    def credential(self, user_id: int, store: object = None) -> str:
+        store = store or self.store
+        login = login_tokens.issue_login_token(store, user_id, 3600)
+        return login_tokens.redeem_login_token(store, login, SignInRules(3600)).session_credential
 
     def test_the_owner(self) -> None:
-        self.assertTrue(security.still_owner(self.store, self.credential(self.owner.id)))
+        self.assertTrue(security.still_reads_logs(self.manager, self.credential(self.owner.id)))
+
+    def test_an_instance_admin_in_their_instance_and_the_control_owner(self) -> None:
+        self.assertTrue(security.still_reads_logs(self.manager, self.credential(self.instance_admin.id)))
+        self.assertTrue(security.still_reads_logs(self.manager, self.credential(self.control_owner.id, self.control)))
+
+    def test_a_user(self) -> None:
+        self.assertFalse(security.still_reads_logs(self.manager, self.credential(self.user.id)))
 
     def test_another_admin(self) -> None:
-        self.assertFalse(security.still_owner(self.store, self.credential(self.admin.id)))
+        self.assertFalse(security.still_reads_logs(self.manager, self.credential(self.admin.id)))
 
     def test_a_session_that_ended(self) -> None:
         credential = self.credential(self.owner.id)
         sessions.destroy_session(self.store, credential)
-        self.assertFalse(security.still_owner(self.store, credential))
+        self.assertFalse(security.still_reads_logs(self.manager, credential))
 
     def test_an_owner_who_handed_over(self) -> None:
         credential = self.credential(self.owner.id)
         self.store.put("meta", users.META_OWNER_KEY, {"user_id": self.admin.id})
-        self.assertFalse(security.still_owner(self.store, credential))
+        self.assertFalse(security.still_reads_logs(self.manager, credential))
 
     def test_it_does_not_count_as_activity(self) -> None:
         credential = self.credential(self.owner.id)
-        security.still_owner(self.store, credential)
-        self.assertNotIn("last_seen_at", self.store.get("sessions", credential.partition(".")[0]))
+        security.still_reads_logs(self.manager, credential)
+        self.assertNotIn("last_seen_at", self.store.get("sessions", sessions.split_any_scope(credential)[0]))
 
 
 class StreamTest(RoutesTestCase, unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         super().setUp()
-        self.hub: sse.Hub = self.app.state.log_hub
+        self.hub: sse.Hub = self.app.state.log_hubs.for_key(self.iid)
         self.set_config(metrics_enabled=True)
 
     def owner_session(self) -> tuple[str, str]:
