@@ -186,7 +186,7 @@ const Jobs = {
       Dom.el( "button" , {
         class: "btn btn-sm btn-primary",
         text: I18n.format( "jobs.convert_all" , { count: ready.length } ),
-        attrs: { type: "button" },
+        attrs: { type: "button" , "data-write": "" },
         on: { click: function () { Export.prompt( ready ); } },
       } ),
       this.button( "jobs.convert_all_one" , function () { Combine.open( group ); } ),
@@ -282,13 +282,28 @@ const Jobs = {
     return tones[ job.status ] || "text-bg-primary";
   },
 
+  // A button that changes something: data-write, so a viewer (and a view
+  // link, which is one) does not see it (style.css, [data-view-only]).
   button( key , handler , style ) {
     return Dom.el( "button" , {
       class: style || "btn btn-sm btn-outline-secondary",
       text: I18n.get( key ),
-      attrs: { type: "button" },
+      attrs: { type: "button" , "data-write": "" },
       on: { click: handler },
     } );
+  },
+
+  // A button that only looks at something, which a viewer keeps.
+  view( key , handler , style ) {
+    const made = this.button( key , handler , style );
+    made.removeAttribute( "data-write" );
+    return made;
+  },
+
+  // Signed in as a viewer, or looking through a view link: nothing here may
+  // change anything (app.js sets data-view-only for both).
+  readOnly() {
+    return document.documentElement.hasAttribute( "data-view-only" );
   },
 
   link( key , href , options , style ) {
@@ -445,7 +460,7 @@ const Jobs = {
     }
     if ( job.status === "ready" && job.slide_count > 0 ) {
       actions.push( this.button( "jobs.convert_button" , function () { Export.prompt( [ job ] ); } , "btn btn-sm btn-primary" ) );
-      actions.push( this.button( "jobs.review_button" , function () { Review.open( job.id ); } ) );
+      actions.push( this.view( "jobs.review_button" , function () { Review.open( job.id ); } ) );
       actions.push( this.link( "jobs.images_button" , Api.imagesUrl( job ) , { download: "" } ) );
     }
     if ( job.status === "failed" || job.status === "cancelled" ) {

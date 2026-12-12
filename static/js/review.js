@@ -166,6 +166,7 @@ const Review = {
 
   // The level slider moved: switch, then show the new level's slides.
   async switchLevel( level ) {
+    if ( Jobs.readOnly() ) return;
     const job = this.job;
     if ( !job ) return;
     const before = ( job.detect && job.detect.level ) || "default";
@@ -326,6 +327,7 @@ const Review = {
 
   // X: leave the selection out, or bring it back if it is all left out.
   toggleSelected() {
+    if ( Jobs.readOnly() ) return;
     if ( this.selected.size === 0 ) return;
     const slides = this.job.slides;
     const allOut = Array.from( this.selected ).every( function ( index ) { return slides[ index ].excluded; } );
@@ -343,6 +345,7 @@ const Review = {
   // Set `excluded` on the slides at these indices, saving it; returns how
   // many actually changed. Shown at once, put back if the server says no.
   async setExcludedAt( indices , excluded ) {
+    if ( Jobs.readOnly() ) return;
     const slides = this.job.slides;
     const changing = indices.filter( function ( index ) { return slides[ index ].excluded !== excluded; } );
     if ( changing.length === 0 ) return 0;
@@ -390,6 +393,7 @@ const Review = {
   },
 
   async setSelectedExcluded( excluded ) {
+    if ( Jobs.readOnly() ) return;
     if ( this.selected.size === 0 ) return;
     const chosen = Array.from( this.selected ).sort( function ( a , b ) { return a - b; } );
     try {
@@ -404,6 +408,7 @@ const Review = {
   // Every slide back to detection's choice. Ctrl+Z puts the choice made
   // by hand back.
   async resetSelection() {
+    if ( Jobs.readOnly() ) return;
     // No question first: like every choice here it saves at once, and
     // Ctrl+Z takes it back.
     if ( !this.changedFromDetected() ) return;
@@ -443,6 +448,7 @@ const Review = {
 
   // The deck becomes exactly the selection.
   async keepOnlySelected() {
+    if ( Jobs.readOnly() ) return;
     if ( this.selected.size === 0 ) return;
     const selected = this.selected;
     const all = this.job.slides.map( function ( slide , index ) { return index; } );
@@ -456,6 +462,7 @@ const Review = {
   },
 
   async toggle( index ) {
+    if ( Jobs.readOnly() ) return;
     const slide = this.job.slides[ index ];
     if ( !slide ) return;
     const next = !slide.excluded;
@@ -527,6 +534,7 @@ const Review = {
 
   // Draw on the first selected slide, or the first one still in the deck.
   drawCrop() {
+    if ( Jobs.readOnly() ) return;
     const slides = this.job.slides;
     let start = this.selected.size ? Math.min.apply( null , Array.from( this.selected ) ) : -1;
     if ( start < 0 ) start = Math.max( 0 , slides.findIndex( function ( slide ) { return !slide.excluded; } ) );
@@ -534,6 +542,7 @@ const Review = {
   },
 
   async detectCrop() {
+    if ( Jobs.readOnly() ) return;
     this.busy = true;
     this.paintCrop();
     Dom.text( Dom.get( "review-crop-status" ) , I18n.get( "review.crop_detecting" ) );
@@ -551,6 +560,7 @@ const Review = {
 
   // Cut every slide to `box` on the server, or back to full frames (null).
   async saveCrop( box ) {
+    if ( Jobs.readOnly() ) return;
     const whole = box && box[ 0 ] <= 0.001 && box[ 1 ] <= 0.001 && box[ 2 ] >= 0.999 && box[ 3 ] >= 0.999;
     this.busy = true;
     this.paintCrop();
@@ -679,6 +689,7 @@ const Retime = {
   },
 
   start( index ) {
+    if ( Jobs.readOnly() ) return;
     const job = Review.job;
     const slide = job.slides[ index ];
     if ( !slide || !job.retime ) return;

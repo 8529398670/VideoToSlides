@@ -194,6 +194,36 @@ class FailureTest(JobsTestCase):
         await registry.stop()
 
 
+class OnChangeTest(JobsTestCase):
+    async def test_it_hears_the_start_and_the_end(self) -> None:
+        registry = self.registry()
+        heard: list[str] = []
+
+        def changed(name: str) -> None:
+            # The record is saved first, so a page reading now sees the change.
+            record = get_job_record(self.store, name)
+            heard.append(f"{name} finished={record.last_finished is not None}")
+
+        registry.on_change = changed
+        registry.register("a", 3600, self.counted("a"))
+        await self.run_due(registry, T0)
+        self.assertEqual(heard, ["a finished=False", "a finished=True"])
+
+    async def test_it_hears_a_failed_run_too(self) -> None:
+        registry = self.registry()
+        heard: list[str] = []
+        registry.on_change = heard.append
+        registry.register("a", 3600, self.counted("a", ("", "it broke")))
+        await self.run_due(registry, T0)
+        self.assertEqual(heard, ["a", "a"])
+
+    async def test_nobody_listening_is_fine(self) -> None:
+        registry = self.registry()
+        registry.register("a", 3600, self.counted("a"))
+        await self.run_due(registry, T0)
+        self.assertEqual(self.calls, ["a"])
+
+
 class RowsTest(JobsTestCase):
     async def test_sorted_with_optional_fields_left_out_until_they_exist(self) -> None:
         registry = self.registry()
@@ -341,7 +371,7 @@ class HousekeepingTest(unittest.TestCase):
         self.assertNotIn(second.iid, seen)
 
     def test_a_clean_purge_says_so(self) -> None:
-        parts = ["expired 0 accounts", "removed 0 sessions", "0 login links"]
+        parts = ["expired 0 accounts", "removed 0 sessions", "0 login links", "0 view links"]
         parts.append("0 keys")
         parts.append("0 invite links")
         parts.append("0 challenges")
@@ -380,7 +410,7 @@ class HousekeepingTest(unittest.TestCase):
             registry = jobs.Registry(self.store, quiet_logger())
             housekeeping.register(registry, self.manager, self.holder, logs.Logger(settings, encryption.generate_key_hex(), False))
             names[enabled] = [row["name"] for row in registry.rows()]
-        always = ["purge", "instances"]
+        always = ["purge", "instances", "mirrors"]
         always.append("backup")
         self.assertEqual(names[True], sorted([*always, "prune-logs"]))
         self.assertEqual(names[False], sorted(always))
